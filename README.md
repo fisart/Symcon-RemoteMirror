@@ -1,8 +1,12 @@
-# RemoteSync 1.14.7
+# RemoteSync 1.14.9
 
 RemoteSync mirrors IP-Symcon variables between installations. The same library contains the existing sender and the new RemoteSync Receiver companion. Upgrade the existing library on each participating installation. RemoteSync then creates and configures its receiver from the saved target, root and Secrets references.
 
-For a GitHub-based upgrade, select `feat/remotesync-1.14.0` for the existing RemoteSync library in Symcon Module Control. Keep the existing sender instance and its saved configuration. Apply the same library version to destinations during the same maintenance window.
+For a GitHub-based upgrade, select `main` for the existing RemoteSync library in Symcon Module Control. Keep the existing sender instance and its saved configuration. Apply the same library version to destinations during the same maintenance window.
+
+Version 1.14.9 lets web administration recognize the native portal session cookie after passkey sign-in. Missing or ambiguous sessions still fail authentication.
+
+Version 1.14.8 restores [configuration backup validation](docs/backup-validation-1.14.8.md) without changing the export format.
 
 Version 1.14.1 adds receiver setup diagnostics. Compare the sender's **Debug log** with the **Debug log** under the destination's **RemoteSync Receiver** instance. The sender records the protocol reply type, and the receiver records its setup stage and result.
 
@@ -23,6 +27,10 @@ Version 1.14.3 adds delivery diagnostics to the receiver's **Debug log** variabl
 [1.14.0 installation, migration, operation and rollback](docs/upgrade-1.14.0.md)
 
 **Deutsch.** Die vorhandene Bibliothek auf jedem beteiligten System aktualisieren. RemoteSync richtet die Empfängerinstanzen anhand der bestehenden Konfiguration ein. **Immediate** sendet ohne Sammelwartezeit. **Full History** speichert jeden angenommenen Wert bis zur Bestätigung. Für dringende Signale mit vollständigem Verlauf beide Optionen wählen. Normale Meldungen können zusammengefasst werden oder bei einem Sendefehler entfallen.
+
+Seit 1.14.9 erkennt die Webverwaltung nach der Passkey-Anmeldung auch das Sitzungscookie des Portals. Version 1.14.8 korrigiert die Prüfung von Konfigurationssicherungen.
+
+Die [deutschen Ablaufdiagramme und Parametertabellen für 1.9.8](https://github.com/fisart/Symcon-RemoteMirror/blob/10396b1f14c2605dff9752f1a2a01d8f9cb71d25/README.md) dokumentieren den früheren Stand. Für die aktuelle Installation gilt die [Upgrade-Anleitung](docs/upgrade-1.14.0.md).
 
 <details><summary>Historical documentation through 1.13.0 / Frühere Dokumentation bis 1.13.0</summary>
 
