@@ -1,79 +1,138 @@
 {
     "elements": [
-        { "type": "Label", "caption": "Remote Mirror Configuration" },
-        { "type": "CheckBox", "name": "DebugMode", "caption": "Debug Mode" },
-        { "type": "CheckBox", "name": "AutoCreate", "caption": "Use Auto-Create (Create missing remote objects)" },
-        { "type": "CheckBox", "name": "ReplicateProfiles", "caption": "Replicate Variable Profiles (local → remote)" },
-
-        { "type": "Label", "caption": "Authentication (Local -> Remote)" },
-        { "type": "Label", "caption": "Select your local Secrets Manager instance" },
-        { 
-            "type": "SelectInstance", 
-            "name": "LocalPasswordModuleID", 
-            "caption": "Local Secrets Module",
-            "validModules": [] 
+        {
+            "type": "ExpansionPanel",
+            "caption": "Global Configuration",
+            "items": [
+                { "type": "CheckBox", "name": "SyncEnabled", "caption": "Enable synchronization" },
+                { "type": "CheckBox", "name": "WebEnabled", "caption": "Enable passkey-protected administration page" },
+                { "type": "NumberSpinner", "name": "RequestTimeout", "caption": "HTTPS request timeout (seconds)", "minimum": 30, "maximum": 600 },
+                { "type": "SelectInstance", "name": "PortalInstanceID", "caption": "Portal instance (optional)" },
+                { "type": "SelectInstance", "name": "DocumentationInstanceID", "caption": "Documentation instance (optional)" },
+                { "type": "CheckBox", "name": "DebugMode", "caption": "Debug Mode (Verbose Log)" },
+                { "type": "CheckBox", "name": "AutoCreate", "caption": "Use Auto-Create (Create missing remote objects)" },
+                { "type": "CheckBox", "name": "ReplicateProfiles", "caption": "Replicate Variable Profiles (local → remote)" },
+                { "type": "NumberSpinner", "name": "LaneCount", "caption": "Parallel Lanes per Server", "minimum": 1, "maximum": 10 },
+                { "type": "NumberSpinner", "name": "BatchIntervalMs", "caption": "Batch window (milliseconds, 0 = immediate)", "minimum": 0, "maximum": 5000 },
+                { "type": "CheckBox", "name": "OnlyChangedValues", "caption": "Skip unchanged ordinary values" },
+                { "type": "Label", "caption": "Immediate sends without the batching delay. Select Full History to retain every accepted value, including repeated values, until acknowledged. Combine both for urgent history. Ordinary values can coalesce or be dropped on failure." },
+                { "type": "NumberSpinner", "name": "MaxBufferSize", "caption": "Max Items per Lane (Safety Limit)", "minimum": 100, "maximum": 50000 },
+                { "type": "NumberSpinner", "name": "PerformanceInterval", "caption": "Metrics Update Interval (seconds)", "minimum": 10, "maximum": 3600 },
+                {
+                    "type": "SelectInstance",
+                    "name": "LocalPasswordModuleID",
+                    "caption": "Local Secrets Module",
+                    "validModules": ["{7C5A3841-3F7B-4D2A-9E1C-5B6D8F9A0E12}"]
+                },
+                {
+                    "type": "Select",
+                    "name": "LocalServerKey",
+                    "caption": "Local Server Key (Used by Remote for Actions)",
+                    "options": []
+                }
+            ]
         },
-        { 
-            "type": "Select", 
-            "name": "RemoteServerKey", 
-            "caption": "Target Remote Server (Key)",
-            "options": [] 
-        },
-
-        { "type": "Label", "caption": "Reverse Control (Remote -> Local)" },
-        { "type": "Label", "caption": "Required for 'Remote Action'. The Remote System must have the Secrets Module installed." },
-        { "type": "NumberSpinner", "name": "RemotePasswordModuleID", "caption": "Remote Secrets Instance ID" },
-        { 
-            "type": "Select", 
-            "name": "LocalServerKey", 
-            "caption": "Local Server Key (used remotely)",
-            "options": [] 
-        },
-
-        { "type": "Label", "caption": "Mirror Anchors & Setup" },
-        { 
-            "type": "SelectObject", 
-            "name": "LocalRootID", 
-            "caption": "Local Root Object (Source)" 
-        },
-        { "type": "NumberSpinner", "name": "RemoteRootID", "caption": "Remote Data Target ID (Where variables go)" },
-        { "type": "NumberSpinner", "name": "RemoteScriptRootID", "caption": "Remote Script Home ID (Shared folder for scripts)" },
-        { 
-            "type": "Button", 
-            "caption": "Install/Update Remote Scripts", 
-            "onClick": "RS_InstallRemoteScripts($id);" 
-        },
-
-        { "type": "Label", "caption": "Selection" },
-        { "type": "Label", "caption": "Batch Tools (Set entire column)" },
-        { "type": "RowLayout", "items": [
-            { "type": "Label", "caption": "Sync:", "width": "40px" },
-            { "type": "Button", "caption": "All", "onClick": "RS_ToggleAll($id, 'Active', true);", "width": "50px" },
-            { "type": "Button", "caption": "None", "onClick": "RS_ToggleAll($id, 'Active', false);", "width": "50px" },
-            
-            { "type": "Label", "caption": " | Action:", "width": "60px" },
-            { "type": "Button", "caption": "All", "onClick": "RS_ToggleAll($id, 'Action', true);", "width": "50px" },
-            { "type": "Button", "caption": "None", "onClick": "RS_ToggleAll($id, 'Action', false);", "width": "50px" },
-
-            { "type": "Label", "caption": " | Delete:", "width": "60px" },
-            { "type": "Button", "caption": "All", "onClick": "RS_ToggleAll($id, 'Delete', true);", "width": "50px" },
-            { "type": "Button", "caption": "None", "onClick": "RS_ToggleAll($id, 'Delete', false);", "width": "50px" }
-        ]},
+        { "type": "Label", "caption": "Step 1: Define Remote Targets (Folders) & Connection" },
         {
             "type": "List",
-            "name": "SyncList",
-            "caption": "Objects to Sync",
-            "add": false,
-            "delete": false,
-            "rowCount": 20,
+            "name": "Targets",
+            "caption": "Remote Targets",
+            "rowCount": 5,
+            "add": true,
+            "delete": true,
             "columns": [
-                { "name": "ObjectID", "caption": "ID", "width": "70px", "edit": { "type": "Label" } },
-                { "name": "Name", "caption": "Variable Name", "width": "auto", "edit": { "type": "Label" } },
-                { "name": "Active", "caption": "Sync", "width": "50px", "edit": { "type": "CheckBox" } },
-                { "name": "Action", "caption": "R-Action", "width": "70px", "edit": { "type": "CheckBox" } },
-                { "name": "Delete", "caption": "Del Remote", "width": "80px", "edit": { "type": "CheckBox" } }
+                { "name": "Name", "caption": "Folder Name", "width": "200px", "add": "", "edit": { "type": "ValidationTextBox" } },
+                { "name": "RemoteKey", "caption": "Remote Server Key", "width": "auto", "add": "", "edit": { "type": "Select", "options": [] } },
+                { 
+                    "name": "RemoteScriptRootID", "caption": "Remote Script Root ID", "width": "180px", "add": 10000, 
+                    "edit": { "type": "NumberSpinner", "minimum": 10000, "maximum": 99999 } 
+                },
+                { 
+                    "name": "RemoteSecretsID", "caption": "Remote SEC ID", "width": "130px", "add": 10000, 
+                    "edit": { "type": "NumberSpinner", "minimum": 10000, "maximum": 99999 } 
+                },
+                { 
+                    "name": "InstallRemote", "caption": "Remote Setup", "width": "150px", "add": "", 
+                    "edit": { "type": "Button", "caption": "Verify companion", "onClick": "RS_InstallRemoteScripts($id, $Name);" }
+                }
             ],
-            "values": []
+            "form": [
+                { "type": "ValidationTextBox", "name": "Name", "caption": "Folder Name", "width": "100%" },
+                { "type": "Select", "name": "RemoteKey", "caption": "Remote Server Key", "options": [], "width": "100%" },
+                { "type": "NumberSpinner", "name": "RemoteScriptRootID", "caption": "Remote Script Root ID", "minimum": 10000, "maximum": 99999, "width": "100%" },
+                { "type": "NumberSpinner", "name": "RemoteSecretsID", "caption": "Remote SEC ID", "minimum": 10000, "maximum": 99999, "width": "100%" },
+                { "type": "Label", "caption": "Save the target with OK, then Apply Changes." },
+                { "type": "Label", "caption": "Reopen the row to verify the saved connection." },
+                { "type": "Button", "caption": "Verify companion", "onClick": "RS_InstallRemoteScripts($id, $Name);" }
+            ]
+        },
+        { "type": "Label", "caption": "Step 2: Map Local Roots to Folders" },
+        {
+            "type": "List",
+            "name": "Roots",
+            "caption": "Local Source Roots",
+            "rowCount": 4,
+            "add": true,
+            "delete": true,
+            "columns": [
+                { "name": "LocalRootID", "caption": "Local Object (Source)", "width": "auto", "add": 0, "edit": { "type": "SelectObject" } },
+                { "name": "TargetFolder", "caption": "Assign to Folder", "width": "200px", "add": "", "edit": { "type": "Select", "options": [] } },
+                { 
+                    "name": "RemoteRootID", "caption": "Remote Root ID", "width": "180px", "add": 10000, 
+                    "edit": { "type": "NumberSpinner", "minimum": 10000, "maximum": 99999 } 
+                }
+            ]
+        },
+        { "type": "Label", "caption": "Step 3: Individual Selection per Target" }
+    ],
+    "actions": [
+        { "type": "Label", "caption": "________________________________________________________________________________" },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Performance Monitoring",
+            "items": [
+                { "type": "Label", "caption": "Create or remove variables to track latency and batch sizes." },
+                { "type": "Label", "caption": "Traffic counters since reset/runtime start: RPC attempts, JSON request body bytes and secret lookups. No credentials are recorded." },
+                { "type": "Button", "caption": "Show traffic counters", "onClick": "echo RS_GetTrafficStatistics($id);" },
+                { "type": "Button", "caption": "Reset traffic counters", "onClick": "RS_ResetTrafficStatistics($id);" },
+                { 
+                    "type": "RowLayout", 
+                    "items": [
+                        { "type": "Button", "caption": "Install Performance Variables", "onClick": "RS_InstallPerformanceVariables($id);" },
+                        { "type": "Button", "caption": "Delete Performance Variables", "onClick": "RS_DeletePerformanceVariables($id);", "confirm": "Are you sure you want to delete all performance sensors?" }
+                    ]
+                }
+            ]
+        },
+        { "type": "Button", "caption": "Show administration path", "onClick": "echo RS_GetWebURL($id);" },
+        { "type": "Button", "caption": "Add administration to Portal", "onClick": "echo RS_AddToPortal($id);" },
+        { "type": "Button", "caption": "Show delivery status", "onClick": "echo RS_GetDeliveryStatus($id);" },
+        { "type": "Button", "caption": "Clear debug log", "onClick": "RS_ClearDebug($id);" },
+        { "type": "Button", "caption": "Force Refresh UI", "onClick": "RS_UpdateUI($id);" },
+        {
+            "type": "ExpansionPanel",
+            "caption": "Backup & Migration",
+            "items": [
+                { "type": "Label", "caption": "Use the field below to copy an export or paste an import string." },
+                { 
+                    "type": "ValidationTextBox", 
+                    "name": "TransferField", 
+                    "caption": "JSON Configuration Data",
+                    "multiLine": true
+                },
+                { 
+                    "type": "RowLayout", 
+                    "items": [
+                        { "type": "Button", "caption": "Generate Export", "onClick": "RS_UIExport($id);" },
+                        { 
+                            "type": "Button", 
+                            "caption": "Execute Import", 
+                            "onClick": "RS_UIImport($id, $TransferField);", 
+                            "confirm": "This will overwrite all current settings. Proceed?" 
+                        }
+                    ]
+                }
+            ]
         }
     ]
 }
