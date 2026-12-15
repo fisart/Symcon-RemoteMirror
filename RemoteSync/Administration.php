@@ -65,7 +65,16 @@ trait RemoteSyncAdministration
     private function sessionFingerprint(int $vault): string
     {
         $backend=RemoteSyncSecrets::backend($vault);
-        if($backend){$matches=[];preg_match_all('/(?:^|;\s*)__Host-SECB_'.$backend.'=([A-Za-z0-9_-]{43})(?=;|$)/',$_SERVER['HTTP_COOKIE']??'',$matches);if(count($matches[1])!==1)throw new RuntimeException('Session cookie missing or ambiguous.');return $matches[1][0];}
+        if ($backend) {
+            // Follow Secrets' portal-first selection for the authenticated backend only.
+            foreach (['__Host-SECBP_', '__Host-SECB_'] as $prefix) {
+                $count = preg_match_all('/(?:^|;\s*)'.$prefix.$backend.'=([^;]*)/', $_SERVER['HTTP_COOKIE'] ?? '', $matches);
+                if ($count === 0) continue;
+                if ($count !== 1 || !preg_match('/^[A-Za-z0-9_-]{43}$/D', $matches[1][0])) break;
+                return $matches[1][0];
+            }
+            throw new RuntimeException('Session cookie missing or ambiguous.');
+        }
         $cookie=$_COOKIE['SEC_PORTAL_V2_'.$vault]??'';if(!is_string($cookie)||$cookie===''||strlen($cookie)>4096)throw new RuntimeException('Session cookie unavailable.');return $cookie;
     }
     private function csrf(int $vault,int $slot): string {return hash_hmac('sha256',$this->GetWebURL().'|'.$vault.'|'.$this->sessionFingerprint($vault).'|'.$slot,$this->ReadAttributeString('WebCSRFKey'));}

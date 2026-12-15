@@ -206,7 +206,7 @@ require __DIR__ . '/bootstrap.php';
     $GLOBALS['signedIn']=true;$_COOKIE['SEC_PORTAL_V2_42']='fixture-session';$_GET['action']='status';
     ob_start();$m->ProcessHookData();$response=ob_get_clean();$status=json_decode($response,true);
     if (!is_array($status)) throw new RuntimeException('Invalid administration status response.');
-    check(!empty($status['csrf']) && $status['version']==='1.14.8','Authenticated status supplies version and session token.');
+    check(!empty($status['csrf']) && $status['version']==='1.14.9','Authenticated status supplies version and session token.');
     $_SERVER['HTTP_ORIGIN']='https://fixture.invalid';
     invoke($m,'verifyWebMutation',42,['csrf'=>$status['csrf']]);check(true,'Session-bound mutation token accepted.');
     throws(fn()=>invoke($m,'verifyWebMutation',42,['csrf'=>'invalid']),'Invalid token rejected.');
@@ -308,5 +308,38 @@ require __DIR__ . '/bootstrap.php';
     check(str_contains(GetValue($receiverDebug), $badPacket) && in_array($badPacket, $GLOBALS['logs'], true), 'Both logs record the stage for rejected packets.');
     check(!str_contains(GetValue($receiverDebug), $opaque) && !str_contains(implode("\n", $GLOBALS['logs']), $opaque), 'Receiver diagnostics omit packet contents.');
     check(!array_filter($GLOBALS['locks']),'No leaked semaphore.');
+
+    // Native portal session through a migrated vault and through the backend directly.
+    function SEC_GetReplacementInfo($id) { return '{"engine":"native-only","ready":true,"backend":43}'; }
+    function SECB_IsNativePortalAuthenticated($id) { return $id===43 && $GLOBALS['signedIn']; }
+    function SECB_GetNativePortalLoginURL($id,$return,$context) { return '/fixture-login'; }
+    $m->properties['WebEnabled']=true;
+    foreach ([43=>RemoteSyncSecrets::BACKEND,44=>RemoteSyncSecrets::FRONTEND] as $id=>$guid) {
+        $instance=new IPSModule();$instance->InstanceID=$id;$instance->Create();
+        $GLOBALS['moduleIDs'][$id]=$guid;
+        $instance->properties=['Enabled'=>true,'AdminOrigin'=>'https://fixture.invalid','FrontendInstanceID'=>44,'BackendInstanceID'=>43];
+    }
+    $portal=str_repeat('P',43);$editor=str_repeat('E',43);
+    $_SERVER['HTTP_COOKIE']='__Host-SECBP_43='.$portal;
+    $_SERVER['REQUEST_METHOD']='GET';$_GET=['action'=>'status'];$GLOBALS['signedIn']=true;
+    http_response_code(200);
+    ob_start();$m->ProcessHookData();$native=json_decode(ob_get_clean(),true);
+    check(http_response_code()===200 && !empty($native['ok']) && !empty($native['csrf']),'Native portal session loads administration status.');
+    invoke($m,'verifyWebMutation',42,['csrf'=>$native['csrf']]);
+    $_SERVER['HTTP_COOKIE']='__Host-SECB_43='.$editor.'; __Host-SECBP_43='.$portal;
+    check(invoke($m,'sessionFingerprint',43)===$portal,'Portal session takes priority over editor session.');
+    $_SERVER['HTTP_COOKIE']='__Host-SECB_43='.$editor;
+    check(invoke($m,'sessionFingerprint',42)===$editor,'Older native session still works.');
+    throws(fn()=>invoke($m,'verifyWebMutation',42,['csrf'=>$native['csrf']]),'A different session cannot reuse the token.');
+    foreach (['', '__Host-SECBP_45='.$portal, '__Host-SECBP_43=short',
+              '__Host-SECBP_43=short; __Host-SECB_43='.$editor,
+              '__Host-SECBP_43='.$portal.'; __Host-SECBP_43='.$portal.'; __Host-SECB_43='.$editor,
+              '__Host-SECB_43='.$editor.'; __Host-SECB_43='.$editor] as $invalid) {
+        $_SERVER['HTTP_COOKIE']=$invalid;
+        throws(fn()=>invoke($m,'sessionFingerprint',42),'Missing, wrong, malformed or duplicate session rejected.');
+    }
+    $GLOBALS['signedIn']=false;$_SERVER['HTTP_COOKIE']='__Host-SECBP_43='.$portal;
+    ob_start();$m->ProcessHookData();$denied=ob_get_clean();
+    check(http_response_code()===401 && !str_contains($denied,'"csrf"'),'Backend authorization remains mandatory.');
     echo 'PASS migration, controls and administration: '.$GLOBALS['testCount']." assertions\n";
 })();
