@@ -108,6 +108,7 @@ trait RemoteSyncAdministration
                 echo '<!doctype html><meta name="viewport" content="width=device-width"><title>RemoteSync sign in</title><p>Sign in with your existing passkey to administer RemoteSync.</p><a href="'.htmlspecialchars($login,ENT_QUOTES,'UTF-8').'">Sign in</a>';return;
             }
             $method=$_SERVER['REQUEST_METHOD']??'GET';$action=$_GET['action']??'';
+            $wizardIpMagic = '/\.(?:ipmagic\.de|symcon\.link)\z/i';
             if($method==='POST'){
                 $raw=file_get_contents('php://input',false,null,0,8*1024*1024+1);if(strlen($raw)>8*1024*1024)throw new RuntimeException('Request too large.');
                 $body=json_decode($raw,true,64,JSON_THROW_ON_ERROR);if(!is_array($body))throw new RuntimeException('Invalid request.');$this->verifyWebMutation($vault,$body);
@@ -148,7 +149,7 @@ trait RemoteSyncAdministration
                             }
                             $host = parse_url($connection['url'], PHP_URL_HOST);
                             $message = ['server' => $server, 'endpoint' => $connection['url'],
-                                'type' => str_ends_with(strtolower($host), '.ipmagic.de') ? 'IPMagic' : 'Own domain',
+                                'type' => preg_match($wizardIpMagic, $host) ? 'IPMagic' : 'Own domain',
                                 'folder' => 0, 'folderName' => '', 'secrets' => 0, 'returnKey' => false];
                             $saved = array_filter(json_decode($this->ReadPropertyString('Targets'), true, 32, JSON_THROW_ON_ERROR),
                                 static fn(array $target): bool => $target['RemoteKey'] === $key);
@@ -237,7 +238,7 @@ trait RemoteSyncAdministration
                 $keys = $id > 0 && function_exists('SEC_GetKeys') ? json_decode(SEC_GetKeys($id), true, 32, JSON_THROW_ON_ERROR) : [];
                 $keys = array_values(array_filter($keys ?? [], 'is_string'));
                 header('Content-Type: application/json');
-                $fingerprint = hash('sha256', json_encode([$id, $keys], JSON_THROW_ON_ERROR));
+                $fingerprint = hash('sha256', json_encode([$id, $keys, $wizardIpMagic], JSON_THROW_ON_ERROR));
                 $cached = json_decode($this->GetBuffer('WizardMeshServers'), true);
                 $fresh = ($cached['fingerprint'] ?? '') === $fingerprint && ($cached['until'] ?? 0) > time();
                 if (($_GET['mesh'] ?? '') === '1') {
@@ -274,10 +275,10 @@ trait RemoteSyncAdministration
                                     try {
                                         $connection = RemoteSyncConnectionV2::credentials(SEC_GetSecret($id, $key));
                                         $host = $authority($connection['url']);
+                                        $type = preg_match($wizardIpMagic, parse_url($connection['url'], PHP_URL_HOST)) ? 'IPMagic' : 'Own domain';
                                         unset($connection);
                                         if (!empty($hosts[$host])) {
-                                            $servers[$key] = ['name' => $hosts[$host], 'type' =>
-                                                str_ends_with($host, '.ipmagic.de') ? 'IPMagic' : 'Own domain'];
+                                            $servers[$key] = ['name' => $hosts[$host], 'type' => $type];
                                         }
                                     } catch (Throwable $e) {
                                         // The vault also contains entries unrelated to Symcon.

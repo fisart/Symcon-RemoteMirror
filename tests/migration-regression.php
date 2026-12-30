@@ -320,6 +320,10 @@ require __DIR__ . '/bootstrap.php';
             $GLOBALS['signedIn'];
     }
     function SECB_GetNativePortalLoginURL($id,$return,$context) { return '/fixture-login'; }
+    function SECB_ExportMeshConfiguration($id) {
+        $endpoint = json_decode($GLOBALS['secret'], true)['URL'];
+        return json_encode(['schema'=>'SECB.MeshConfigurationReport.v1','configuration'=>['origin'=>$endpoint]]);
+    }
     $m->properties['WebEnabled']=true;
     foreach ([43=>RemoteSyncSecrets::BACKEND,44=>RemoteSyncSecrets::FRONTEND] as $id=>$guid) {
         $instance=new IPSModule();$instance->InstanceID=$id;$instance->Create();
@@ -337,6 +341,18 @@ require __DIR__ . '/bootstrap.php';
         && $GLOBALS['checkedNativeContext']['HTTP_COOKIE'] === '__Host-SECBP_43='.$portal,
         'Only the allowed browser context reaches the native session check.');
     invoke($m,'verifyWebMutation',42,['csrf'=>$native['csrf']]);
+    $originalSecret = $GLOBALS['secret'];
+    $_GET = ['action'=>'connection-options','mesh'=>'1'];
+    foreach (['https://fixture.ipmagic.de'=>'IPMagic', 'https://fixture.Symcon.Link:46910'=>'IPMagic',
+              'https://fixture.symcon.link.example.com'=>'Own domain'] as $endpoint=>$kind) {
+        unset($m->buffers['WizardMeshServers']);
+        $GLOBALS['secret'] = json_encode(['URL'=>$endpoint,'User'=>'user','Pass'=>'test-password']);
+        ob_start();$m->ProcessHookData();$catalog = json_decode(ob_get_clean(), true);
+        check(($catalog['servers']['remote']['type'] ?? null) === $kind, 'Wizard labels ' . $endpoint . ' as ' . $kind . '.');
+    }
+    unset($m->buffers['WizardMeshServers']);
+    $GLOBALS['secret'] = $originalSecret;
+    $_GET = ['action'=>'status'];
     $_SERVER['HTTP_COOKIE']='__Host-SECB_43='.$editor.'; __Host-SECBP_43='.$portal;
     check(invoke($m,'sessionFingerprint',43)===$portal,'Portal session takes priority over editor session.');
     $_SERVER['HTTP_COOKIE']='__Host-SECB_43='.$editor;
