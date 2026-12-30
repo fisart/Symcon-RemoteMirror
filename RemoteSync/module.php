@@ -13,7 +13,7 @@ class RemoteSync extends IPSModule
 {
     use RemoteSyncDelivery, RemoteSyncProvision, RemoteSyncConfiguration, RemoteSyncAdministration, RemoteSyncRouteInspection;
 
-    const VERSION = '1.18.1';
+    const VERSION = '1.18.2';
     private $rpcClient = null;
     private $config = [];
     private $buffer = [];

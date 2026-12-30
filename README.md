@@ -1,4 +1,4 @@
-# RemoteSync 1.18.1
+# RemoteSync 1.18.2
 
 RemoteSync mirrors IP-Symcon variables between installations. The same library contains the existing sender and the new RemoteSync Receiver companion. Upgrade the existing library on each participating installation. RemoteSync then creates and configures its receiver from the saved target, root and Secrets references.
 
@@ -7,6 +7,8 @@ For a GitHub-based upgrade, select `main` for the existing RemoteSync library in
 Version 1.18.0 puts target setup under Connections with separate Status, Folder pairs and Variables views. Add target and Edit target use a wizard that lists Password Manager key names, verifies the selected Symcon server over HTTPS, and suggests receiver and Secrets IDs only where it can verify them. Target edits are staged for review. Applying a draft still requires paused capture and drained delivery. Verify saved companion remains a separate action after applying a target.
 
 Version 1.18.1 lists keys whose HTTPS endpoint matches an active Password Manager mesh route under Symcon servers, including instances that have no saved RemoteSync target. Key names are usable while matching runs. Matching reads the directory and saved key records locally. Continuing in the wizard verifies the selected server.
+
+Version 1.18.2 labels both `*.ipmagic.de` and `*.symcon.link` as IPMagic in the target wizard. Mesh matching still uses the full hostname and port.
 
 Version 1.16.1 restores the existing receiver RPC signature for tree browsing and idle checks. Name search uses a separate receiver operation.
 
