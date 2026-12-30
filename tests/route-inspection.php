@@ -4,7 +4,14 @@ require __DIR__ . '/bootstrap.php';
 
 $sender = fresh();
 connectPeer(static function (string $method, array $args) {
-    if ($method === 'RSR_InspectRoute') return $GLOBALS['modules'][$args[0]]->InspectRoute(...array_slice($args, 1));
+    if (in_array($method, ['RSR_InspectRoute', 'RSR_SearchRoute'], true)) {
+        $function = substr($method, 4);
+        $receiver = $GLOBALS['modules'][$args[0]];
+        if ((new ReflectionMethod($receiver, $function))->getNumberOfParameters() !== count($args) - 1) {
+            throw new RuntimeException('Wrong number of JSON-RPC parameters.');
+        }
+        return $receiver->{$function}(...array_slice($args, 1));
+    }
     return null;
 });
 $sender->ProvisionTargets();
@@ -31,6 +38,8 @@ $search = invoke($sender, 'administrationTree', ['folder'=>'Berlin','side'=>'loc
 check(($search['paths'][0][0]['id'] ?? 0) === 14578, 'The source picker can also find the unmapped folder by name.');
 $receiverPicker = json_decode($receiver->InspectRoute($source, 'picker', 0, 0, 14578), true);
 check(($receiverPicker['nodes'][0]['id'] ?? 0) === 14578, 'The receiver picker exposes an unmapped folder through an explicit request.');
+$remoteSearch = invoke($sender, 'administrationTree', ['folder'=>'Berlin','side'=>'remote','scope'=>'picker','query'=>'mirror']);
+check(($remoteSearch['paths'][0][0]['id'] ?? 0) === 14578, 'Remote name search uses its own compatible RPC method.');
 throws(fn() => $receiver->InspectRoute(str_repeat('a', 32), 'health', 0, 0, 0), 'Receiver rejects the wrong sender identity.');
 throws(fn() => $receiver->ValidateMappingPaths($source, json_encode([['root'=>10002,'id'=>20001,'path'=>['Remote example']]])), 'Destination path occupied by an unrelated variable is rejected.');
 

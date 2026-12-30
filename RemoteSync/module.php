@@ -13,7 +13,7 @@ class RemoteSync extends IPSModule
 {
     use RemoteSyncDelivery, RemoteSyncProvision, RemoteSyncConfiguration, RemoteSyncAdministration, RemoteSyncRouteInspection;
 
-    const VERSION = '1.16.0';
+    const VERSION = '1.16.1';
     private $rpcClient = null;
     private $config = [];
     private $buffer = [];
@@ -798,9 +798,9 @@ class RemoteSync_RPCClient
 
     public function inspect(int $receiver, string $source, string $operation, int $parent = 0, int $after = 0, int $object = 0, string $query = ''): array
     {
-        $params = [$receiver, $source, $operation, $parent, $after, $object];
-        if ($operation === 'search') $params[] = $query;
-        $reply = RemoteSyncConnectionV2::call($this->connection, 'RSR_InspectRoute', $params, $this->timeout, null, true);
+        $method = $operation === 'search' ? 'RSR_SearchRoute' : 'RSR_InspectRoute';
+        $params = $operation === 'search' ? [$receiver, $source, $after, $query] : [$receiver, $source, $operation, $parent, $after, $object];
+        $reply = RemoteSyncConnectionV2::call($this->connection, $method, $params, $this->timeout, null, true);
         if (!is_string($reply)) throw new RuntimeException('Invalid receiver inspection response.');
         $body = json_decode($reply, true, 32, JSON_THROW_ON_ERROR);
         if (!is_array($body)) throw new RuntimeException('Invalid receiver inspection response.');
