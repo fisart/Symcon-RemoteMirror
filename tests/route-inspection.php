@@ -1,0 +1,71 @@
+<?php
+declare(strict_types=1);
+require __DIR__ . '/bootstrap.php';
+
+$sender = fresh();
+connectPeer(static function (string $method, array $args) {
+    if ($method === 'RSR_InspectRoute') return $GLOBALS['modules'][$args[0]]->InspectRoute(...array_slice($args, 1));
+    return null;
+});
+$sender->ProvisionTargets();
+$target = invoke($sender, 'GetTargetConfig', 'Berlin');
+$peer = invoke($sender, 'inspectionPeer', $target);
+$receiver = $GLOBALS['modules'][$peer['receiver']];
+$source = $sender->attributes['SourceIdentity'];
+$key = hash('sha256', 'Berlin');
+$healthKey = 'RS_Health_' . $key;
+$ackKey = 'RS_Ack_' . $key;
+$identity = invoke($sender, 'inspectionKey', $peer);
+
+obj(20002, 2, 10002, 'Remote example');
+obj(20003, 2, 10003, 'Outside scope');
+$tree = json_decode($receiver->InspectRoute($source, 'tree', 0, 0, 20002), true);
+check(array_column($tree['nodes'], 'id') === [10002, 20002], 'Exact receiver lookup includes its permitted ancestor.');
+check(json_decode($receiver->InspectRoute($source, 'tree', 0, 0, 20003), true)['nodes'] === [], 'Receiver excludes other roots.');
+throws(fn() => $receiver->InspectRoute(str_repeat('a', 32), 'health', 0, 0, 0), 'Receiver rejects the wrong sender identity.');
+throws(fn() => $receiver->ValidateMappingPaths($source, json_encode([['root'=>10002,'id'=>20001,'path'=>['Remote example']]])), 'Destination path occupied by an unrelated variable is rejected.');
+
+$GLOBALS['requests'] = [];
+$vault = new IPSModule(); $vault->InstanceID = 42; $vault->Create();
+$vault->properties = ['PortalEnabled' => true, 'PortalOrigin' => 'https://fixture.invalid'];
+$GLOBALS['moduleIDs'][42] = RemoteSyncSecrets::OLD;
+$sender->properties['WebEnabled'] = true;
+$_SERVER['HTTP_HOST'] = 'fixture.invalid';
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_GET = ['action' => 'summary'];
+$_COOKIE['SEC_PORTAL_V2_42'] = 'fixture-session';
+$GLOBALS['signedIn'] = false;
+ob_start(); $sender->ProcessHookData(); $html = ob_get_clean();
+check(http_response_code() === 401 && str_contains($html, 'passkey'), 'Summary is guarded by passkey session.');
+$GLOBALS['signedIn'] = true;
+ob_start(); $sender->ProcessHookData(); $summary = json_decode(ob_get_clean(), true);
+check(isset($summary['connections'][0]) && $summary['connections'][0]['lastDelivery'] === null &&
+    $summary['connections'][0]['lastReceiverCheck'] === null && $GLOBALS['requests'] === [], 'Summary performs zero RPC and keeps evidence unknown.');
+$result = invoke($sender, 'administrationTree', ['folder'=>'Berlin','side'=>'remote','id'=>'20002']);
+check(count($result['nodes']) === 2 && count($GLOBALS['requests']) === 1, 'Remote exact lookup costs one request.');
+invoke($sender, 'administrationTree', ['folder'=>'Berlin','side'=>'remote','id'=>'20002']);
+check(count($GLOBALS['requests']) === 1, 'Receiver cache hit makes no request.');
+check($GLOBALS['curlOptions'][CURLOPT_TIMEOUT_MS] === 2000 && $GLOBALS['curlOptions'][CURLOPT_SSL_VERIFYHOST] === 2, 'Metadata uses bounded, verified TLS transport.');
+
+event($sender, 19);
+$sender->buffers[$healthKey] = json_encode(['identity'=>$identity,'idleSince'=>time()-125]);
+$sender->CheckIdleReceivers();
+check(count($GLOBALS['requests']) === 1, 'Pending delivery suppresses idle probe.');
+forceDue($sender);
+flushLane($sender);
+$ack = json_decode($sender->buffers[$ackKey], true);
+check($ack['at'] > 0 && !isset(json_decode($sender->buffers[$healthKey], true)['check']), 'Acknowledgement updates only the delivery time.');
+$before = count($GLOBALS['requests']);
+$sender->CheckIdleReceivers();
+check(count($GLOBALS['requests']) === $before, 'A recent acknowledgement defers probe.');
+$ack['at'] = time() - 125;
+$sender->buffers[$ackKey] = json_encode($ack);
+$sender->buffers[$healthKey] = json_encode(['identity'=>$identity,'idleSince'=>time()-125]);
+$sender->CheckIdleReceivers();
+$summary = invoke($sender, 'connectionSummary');
+check(count($GLOBALS['requests']) === $before + 1 && end($GLOBALS['requests'])['method'] === 'RSR_InspectRoute', 'An idle route runs one read-only probe without a page request.');
+check($summary[0]['lastReceiverCheck']['status'] === 'reachable' && $summary[0]['lastDelivery'] === $ack['at'], 'Probe updates only receiver check time.');
+$sender->properties['SyncEnabled'] = false;
+$sender->CheckIdleReceivers();
+check(count($GLOBALS['requests']) === $before + 1, 'Paused sender makes no health request.');
+echo 'PASS route inspection: ' . $GLOBALS['testCount'] . " assertions\n";

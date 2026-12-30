@@ -7,6 +7,7 @@
                 { "type": "CheckBox", "name": "SyncEnabled", "caption": "Enable synchronization" },
                 { "type": "CheckBox", "name": "WebEnabled", "caption": "Enable passkey-protected administration page" },
                 { "type": "NumberSpinner", "name": "RequestTimeout", "caption": "HTTPS request timeout (seconds)", "minimum": 30, "maximum": 600 },
+                { "type": "NumberSpinner", "name": "IdleCheckInterval", "caption": "Idle receiver check interval (seconds, 0 disables)", "minimum": 0, "maximum": 3600 },
                 { "type": "SelectInstance", "name": "PortalInstanceID", "caption": "Portal instance (optional)" },
                 { "type": "SelectInstance", "name": "DocumentationInstanceID", "caption": "Documentation instance (optional)" },
                 { "type": "CheckBox", "name": "DebugMode", "caption": "Debug Mode (Verbose Log)" },

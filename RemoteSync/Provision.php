@@ -43,7 +43,10 @@ trait RemoteSyncProvision
         try {
             $cache = json_decode($this->GetBuffer($key), true);
             if (($cache['signature'] ?? '') === $fingerprint && isset($cache['maps'])
-                && (!$cache['recheckAt'] || $cache['recheckAt'] > time())) return $cache;
+                && (!$cache['recheckAt'] || $cache['recheckAt'] > time())) {
+                $this->rememberInspectionPeer($target, $cache['id']);
+                return $cache;
+            }
 
             $available = [];
             foreach (array_unique($maps) as $remoteRoot) {
@@ -58,6 +61,7 @@ trait RemoteSyncProvision
             if (($cache['signature'] ?? '') === $fingerprint && ($cache['maps'] ?? null) === $settings['maps']) {
                 $cache['recheckAt'] = $recheckAt;
                 $this->SetBuffer($key, json_encode($cache, JSON_THROW_ON_ERROR));
+                $this->rememberInspectionPeer($target, $cache['id']);
                 return $cache;
             }
 
@@ -105,6 +109,7 @@ trait RemoteSyncProvision
             }
             $setup = ['signature' => $fingerprint, 'id' => $id, 'maps' => $settings['maps'], 'recheckAt' => $recheckAt];
             $this->SetBuffer($key, json_encode($setup, JSON_THROW_ON_ERROR));
+            $this->rememberInspectionPeer($target, $id);
             $detail = $reply === 2 ? 'int (2)' : 'string ("2")';
             $this->Log('Destination ' . $folder . ': ' . $context . ' returned ' . $detail . '.');
             return $setup;

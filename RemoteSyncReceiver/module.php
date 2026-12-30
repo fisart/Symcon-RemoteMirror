@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../libs/Journal.php';
 require_once __DIR__ . '/../libs/Transport.php';
+require_once __DIR__ . '/../libs/ObjectTree.php';
 
 class RemoteSyncReceiver extends IPSModule
 {
@@ -83,6 +84,66 @@ class RemoteSyncReceiver extends IPSModule
         }
         $this->logReceiver('RSR_Configure saved the receiver binding and returned int (' . $reply . ').');
         return $reply;
+    }
+
+    /** Exposes bounded metadata for the already configured sender over authenticated JSON-RPC. */
+    public function InspectRoute(string $Source, string $Operation, int $ParentID, int $AfterID, int $ObjectID): string
+    {
+        $binding = $this->binding();
+        if (($binding['source'] ?? '') !== $Source || $Source === '' ||
+            ($binding['scriptRoot'] ?? 0) !== IPS_GetParent($this->InstanceID)) {
+            throw new RuntimeException('Receiver binding does not match this route.');
+        }
+        if ($Operation === 'health') {
+            return json_encode(['version' => 1, 'receiver' => $this->InstanceID], JSON_THROW_ON_ERROR);
+        }
+        if ($Operation !== 'tree' || min($ParentID, $AfterID, $ObjectID) < 0) {
+            throw new RuntimeException('Unsupported receiver inspection request.');
+        }
+        return json_encode(RemoteSyncObjectTree::read(array_values($binding['maps']), $ParentID, $AfterID, $ObjectID),
+            JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    public function ValidateMappingPaths(string $Source, string $MappingJSON): string
+    {
+        $binding = $this->binding();
+        if (($binding['source'] ?? '') !== $Source || $Source === '' ||
+            ($binding['scriptRoot'] ?? 0) !== IPS_GetParent($this->InstanceID)) {
+            throw new RuntimeException('Receiver binding does not match this route.');
+        }
+        $mappings = json_decode($MappingJSON, true, 32, JSON_THROW_ON_ERROR);
+        if (!is_array($mappings) || count($mappings) > 200 || strlen($MappingJSON) > 131072) {
+            throw new RuntimeException('Too many paths for interactive validation.');
+        }
+        $childrenByName = [];
+        foreach ($mappings as $mapping) {
+            $root = $mapping['root'];
+            $scope = RemoteSyncObjectTree::read(array_values($binding['maps']), 0, 0, $root)['nodes'];
+            if (!$scope || !in_array(end($scope)['type'], [0, 1], true)) throw new RuntimeException('Destination folder is outside this route.');
+            $parent = $root;
+            foreach ($mapping['path'] as $index => $name) {
+                if (!isset($childrenByName[$parent])) {
+                    $children = IPS_GetChildrenIDs($parent);
+                    if (count($children) > 2000 || count($childrenByName) >= 128) throw new RuntimeException('Destination is too large for interactive validation.');
+                    $childrenByName[$parent] = [];
+                    foreach ($children as $child) $childrenByName[$parent][IPS_GetName($child)][] = $child;
+                }
+                $matches = $childrenByName[$parent][$name] ?? [];
+                if (!$matches) break;
+                if (count($matches) !== 1) throw new RuntimeException('Destination path is ambiguous.');
+                $parent = $matches[0];
+                $object = IPS_GetObject($parent);
+                if ($index === count($mapping['path']) - 1) {
+                    $reference = 'RS_REF:' . $binding['key'] . ':' . $mapping['id'];
+                    if ($object['ObjectType'] !== 2 || $object['ObjectInfo'] !== $reference) {
+                        throw new RuntimeException('An existing object occupies the destination path.');
+                    }
+                } elseif (!in_array($object['ObjectType'], [0, 1], true)) {
+                    throw new RuntimeException('Destination path conflicts with an existing object.');
+                }
+            }
+        }
+        return 'ok';
     }
 
     private function logReceiver(string $message): void

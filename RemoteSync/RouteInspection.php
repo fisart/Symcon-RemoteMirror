@@ -1,0 +1,278 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../libs/ObjectTree.php';
+
+trait RemoteSyncRouteInspection
+{
+    private function inspectionRoute(array $target): string
+    {
+        return hash('sha256', json_encode([
+            $target, $this->ReadPropertyString('Roots'), $this->ReadPropertyInteger('LocalPasswordModuleID'),
+            $this->ReadAttributeString('SourceIdentity')
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    private function rememberInspectionPeer(array $target, int $receiver): void
+    {
+        $key = 'RS_Peer_' . hash('sha256', $target['Name']);
+        $peer = [
+            'route' => $this->inspectionRoute($target),
+            'receiver' => $receiver,
+            'endpoint' => $this->rpcClient->endpoint()
+        ];
+        $encoded = json_encode($peer, JSON_THROW_ON_ERROR);
+        if ($this->GetBuffer($key) !== $encoded) $this->SetBuffer($key, $encoded);
+    }
+
+    private function inspectionPeer(array $target): ?array
+    {
+        $key = 'RS_Peer_' . hash('sha256', $target['Name']);
+        $peer = json_decode($this->GetBuffer($key), true);
+        return ($peer['route'] ?? '') === $this->inspectionRoute($target) ? $peer : null;
+    }
+
+    private function inspectionKey(array $peer): string
+    {
+        return hash('sha256', json_encode($peer, JSON_THROW_ON_ERROR));
+    }
+
+    private function inspectPeer(array $target, array $peer, string $operation, int $parent = 0, int $after = 0, int $object = 0, array $paths = []): array
+    {
+        $lock = 'RS_Inspect_' . $this->InstanceID;
+        if (!IPS_SemaphoreEnter($lock, 0)) throw new RuntimeException('A receiver metadata request is already running.', 409);
+        try {
+            $vault = $this->ReadPropertyInteger('LocalPasswordModuleID');
+            if (!$vault || !function_exists('SEC_GetSecret')) throw new RuntimeException('Target Secrets instance is unavailable.');
+            $credentials = RemoteSyncConnectionV2::credentials(SEC_GetSecret($vault, $target['RemoteKey']));
+            if ($credentials['url'] !== $peer['endpoint']) {
+                $this->SetBuffer('RS_Peer_' . hash('sha256', $target['Name']), '');
+                throw new RuntimeException('The target endpoint changed. Verify the receiver through setup.');
+            }
+            $client = new RemoteSync_RPCClient($credentials, 2, null);
+            if ($operation === 'validate') return $client->validateMappingPaths($peer['receiver'], $this->ReadAttributeString('SourceIdentity'), $paths);
+            return $client->inspect($peer['receiver'], $this->ReadAttributeString('SourceIdentity'), $operation, $parent, $after, $object);
+        } finally {
+            IPS_SemaphoreLeave($lock);
+        }
+    }
+
+    private function validateWebMappingPaths(array $next): void
+    {
+        $old = [];
+        foreach (json_decode($this->ReadPropertyString('Roots'), true, 32, JSON_THROW_ON_ERROR) as $root) {
+            $old[$root['TargetFolder']][$root['LocalRootID']] = $root['RemoteRootID'];
+        }
+        $moves = [];
+        foreach (json_decode($next['Properties']['Roots'], true, 32, JSON_THROW_ON_ERROR) as $root) {
+            $previous = $old[$root['TargetFolder']][$root['LocalRootID']] ?? null;
+            if ($previous !== null && $previous !== $root['RemoteRootID']) {
+                $moves[$root['TargetFolder']][$root['LocalRootID']] = $root['RemoteRootID'];
+            }
+        }
+        $rows = json_decode($next['Attributes']['SyncListCache'], true, 32, JSON_THROW_ON_ERROR);
+        $active = [];
+        foreach (json_decode($this->ReadAttributeString('SyncListCache'), true, 32, JSON_THROW_ON_ERROR) as $row) {
+            if (!empty($row['Active'])) $active[$row['Folder']][$row['LocalRootID']][$row['ObjectID']] = true;
+        }
+        $pathsByFolder = [];
+        foreach ($moves as $folder => $rootMap) {
+            foreach ($rootMap as $remoteRoot) $pathsByFolder[$folder][] = ['root' => $remoteRoot, 'id' => 0, 'path' => []];
+        }
+        foreach ($rows as $row) {
+            $folder = $row['Folder'];
+            $source = $row['LocalRootID'];
+            $id = $row['ObjectID'];
+            $moving = isset($moves[$folder][$source]);
+            $existingRoot = $old[$folder][$source] ?? null;
+            if (!$moving && (!$existingRoot || empty($row['Active']) || isset($active[$folder][$source][$id]))) continue;
+            if (!empty($row['Delete'])) throw new RuntimeException('Clear pending deletion selections before moving a root.');
+            $parts = [];
+            for ($object = $id; $object !== $source && IPS_ObjectExists($object) && count($parts) < 64; $object = IPS_GetParent($object)) {
+                $parts[] = IPS_GetName($object);
+            }
+            if ($object !== $source || !$parts) throw new RuntimeException('A selected variable moved or is missing.');
+            $pathsByFolder[$folder][] = ['root' => $moves[$folder][$source] ?? $existingRoot, 'id' => $id, 'path' => array_reverse($parts)];
+        }
+        $nextTargets = array_column(json_decode($next['Properties']['Targets'], true, 32, JSON_THROW_ON_ERROR), null, 'Name');
+        foreach ($pathsByFolder as $folder => $paths) {
+            $target = $this->GetTargetConfig($folder);
+            if (($nextTargets[$folder] ?? null) != $target ||
+                $next['Properties']['LocalPasswordModuleID'] !== $this->ReadPropertyInteger('LocalPasswordModuleID')) {
+                throw new RuntimeException('Save connection settings separately before changing destination paths.');
+            }
+            $peer = $target ? $this->inspectionPeer($target) : null;
+            if (!$peer) throw new RuntimeException('Verify the configured receiver before saving new destination paths.');
+            if (count($paths) > 200) throw new RuntimeException('Save fewer destination paths at once.');
+            $this->inspectPeer($target, $peer, 'validate', paths: $paths);
+        }
+    }
+
+    private function administrationTree(array $query): array
+    {
+        $folder = $query['folder'] ?? null;
+        $side = $query['side'] ?? null;
+        if (!is_string($folder) || !in_array($side, ['local', 'remote'], true) || !$target = $this->GetTargetConfig($folder)) {
+            throw new RuntimeException('Select a configured route.');
+        }
+        $integers = [];
+        foreach (['parent', 'after', 'id'] as $field) {
+            $value = $query[$field] ?? '0';
+            if (!is_string($value) || !preg_match('/^\d{1,9}$/D', $value)) throw new RuntimeException('Invalid tree object ID.');
+            $integers[] = (int) $value;
+        }
+        [$parent, $after, $object] = $integers;
+        $roots = array_filter(json_decode($this->ReadPropertyString('Roots'), true, 32, JSON_THROW_ON_ERROR),
+            static fn(array $root): bool => $root['TargetFolder'] === $folder);
+        if ($side === 'local') return RemoteSyncObjectTree::read(array_column($roots, 'LocalRootID'), $parent, $after, $object);
+        $peer = $this->inspectionPeer($target);
+        if (!$peer) return ['nodes' => [], 'next' => null, 'unavailable' => 'Live tree unavailable. Use the configured destination IDs.'];
+        $key = 'RS_Tree_' . hash('sha256', $folder);
+        $request = [$this->inspectionKey($peer), $parent, $after, $object];
+        $cached = json_decode($this->GetBuffer($key), true);
+        if (($cached['request'] ?? null) === $request && time() - $cached['at'] < 30) return $cached['result'];
+        try {
+            $result = $this->inspectPeer($target, $peer, 'tree', $parent, $after, $object);
+            if (!is_array($result['nodes'] ?? null) || count($result['nodes']) > 100) throw new RuntimeException('Invalid receiver tree.');
+            $this->SetBuffer($key, json_encode(['request' => $request, 'at' => time(), 'result' => $result], JSON_THROW_ON_ERROR));
+            return $result;
+        } catch (Throwable $failure) {
+            if ($failure->getCode() === -32601) return ['nodes' => [], 'next' => null, 'unavailable' => 'This receiver does not support live tree browsing.'];
+            if (($cached['request'] ?? null) === $request && $this->inspectionPeer($target) === $peer) {
+                return $cached['result'] + ['staleSince' => $cached['at']];
+            }
+            return ['nodes' => [], 'next' => null, 'unavailable' => 'Receiver metadata is unavailable. Try again.'];
+        }
+    }
+
+    private function connectionSummary(): array
+    {
+        $routes = [];
+        foreach (json_decode($this->ReadPropertyString('Targets'), true, 32, JSON_THROW_ON_ERROR) as $target) {
+            $peer = $this->inspectionPeer($target);
+            $key = hash('sha256', $target['Name']);
+            $identity = $peer ? $this->inspectionKey($peer) : null;
+            $check = json_decode($this->GetBuffer('RS_Health_' . $key), true);
+            $delivery = json_decode($this->GetBuffer('RS_Ack_' . $key), true);
+            $host = $peer ? parse_url($peer['endpoint'], PHP_URL_HOST) : null;
+            $routes[] = [
+                'folder' => $target['Name'],
+                'receiver' => $peer['receiver'] ?? null,
+                'endpoint' => $peer['endpoint'] ?? null,
+                'type' => $host ? (str_ends_with(strtolower($host), '.ipmagic.de') ? 'IPMagic' : 'Own domain') : null,
+                'lastDelivery' => $identity && ($delivery['identity'] ?? null) === $identity ? $delivery['at'] : null,
+                'lastReceiverCheck' => $identity && ($check['identity'] ?? null) === $identity ? ($check['check'] ?? null) : null
+            ];
+        }
+        return $routes;
+    }
+
+    private function rememberAcknowledgement(string $folder, array $target, int $receiver): void
+    {
+        $peer = $this->inspectionPeer($target);
+        if (!$peer || $peer['receiver'] !== $receiver) return;
+        $this->SetBuffer('RS_Ack_' . hash('sha256', $folder),
+            json_encode(['identity' => $this->inspectionKey($peer), 'at' => time()], JSON_THROW_ON_ERROR));
+    }
+
+    private function isRouteIdle(string $folder): bool
+    {
+        $known = false;
+        $retry = $this->retryState();
+        foreach ($this->lanes() as $key => $lane) {
+            if ($lane['folder'] !== $folder) continue;
+            $known = true;
+            if (isset($retry[$key])) return false;
+            $worker = 'RS_Lock_' . $this->InstanceID . '_' . $key;
+            if (!IPS_SemaphoreEnter($worker, 0)) return false;
+            try {
+                $queue = 'RS_Queue_' . $this->InstanceID . '_' . $key;
+                if (!IPS_SemaphoreEnter($queue, 0)) return false;
+                try {
+                    $meta = $this->laneMeta($key);
+                    if ($meta['normal'] || $meta['scheduled'] || $this->journal($folder, $lane['lane'])->summary()['count']) return false;
+                } finally {
+                    IPS_SemaphoreLeave($queue);
+                }
+            } finally {
+                IPS_SemaphoreLeave($worker);
+            }
+        }
+        return $known;
+    }
+
+    private function restartIdleIntervals(): void
+    {
+        foreach ($this->GetBufferList() as $key) {
+            if (!str_starts_with($key, 'RS_Health_')) continue;
+            $record = json_decode($this->GetBuffer($key), true);
+            if (!is_array($record)) continue;
+            unset($record['idleSince']);
+            $this->SetBuffer($key, json_encode($record, JSON_THROW_ON_ERROR));
+        }
+    }
+
+    public function CheckIdleReceivers(): void
+    {
+        if (IPS_GetKernelRunlevel() !== KR_READY || !$this->ReadPropertyBoolean('SyncEnabled')) return;
+        $interval = $this->ReadPropertyInteger('IdleCheckInterval');
+        if (!$interval) return;
+        $lock = 'RS_HealthTick_' . $this->InstanceID;
+        if (!IPS_SemaphoreEnter($lock, 0)) return;
+        try {
+            $probed = false;
+            foreach (json_decode($this->ReadPropertyString('Targets'), true, 32, JSON_THROW_ON_ERROR) as $target) {
+                $peer = $this->inspectionPeer($target);
+                if (!$peer) continue;
+                $suffix = hash('sha256', $target['Name']);
+                $key = 'RS_Health_' . $suffix;
+                $identity = $this->inspectionKey($peer);
+                $record = json_decode($this->GetBuffer($key), true);
+                if (($record['identity'] ?? '') !== $identity) $record = ['identity' => $identity];
+                $now = time();
+                if (!$this->isRouteIdle($target['Name'])) {
+                    unset($record['idleSince']);
+                    $this->SetBuffer($key, json_encode($record, JSON_THROW_ON_ERROR));
+                    continue;
+                }
+                $record['idleSince'] ??= $now;
+                $ack = json_decode($this->GetBuffer('RS_Ack_' . $suffix), true);
+                $lastAck = ($ack['identity'] ?? '') === $identity ? $ack['at'] : 0;
+                if ($probed || $now - max($record['idleSince'], $lastAck) < $interval || ($record['next'] ?? 0) > $now) {
+                    $this->SetBuffer($key, json_encode($record, JSON_THROW_ON_ERROR));
+                    continue;
+                }
+                $probed = true;
+                try {
+                    $result = $this->inspectPeer($target, $peer, 'health');
+                    if (($result['version'] ?? null) !== 1 || ($result['receiver'] ?? null) !== $peer['receiver']) {
+                        throw new RuntimeException('Receiver identity mismatch.');
+                    }
+                    $status = 'reachable';
+                } catch (Throwable $failure) {
+                    if ($failure->getCode() === 409) continue;
+                    $status = match (true) {
+                        $failure->getCode() === -32601 => 'unsupported',
+                        str_contains($failure->getMessage(), 'cURL 28)') => 'timeout',
+                        str_contains($failure->getMessage(), 'cURL 60)') => 'tls_error',
+                        str_contains($failure->getMessage(), 'HTTP 401.') || str_contains($failure->getMessage(), 'HTTP 403.') => 'authentication_error',
+                        default => 'unavailable'
+                    };
+                }
+                if ($this->inspectionPeer($target) !== $peer || !$this->ReadPropertyBoolean('SyncEnabled')) continue;
+                $record['failures'] = $status === 'reachable' ? 0 : min(5, ($record['failures'] ?? 0) + 1);
+                if ($status === 'reachable') $record['lastSuccess'] = time();
+                $record['next'] = time() + $interval * (2 ** $record['failures']);
+                if (($record['check']['status'] ?? null) !== $status) {
+                    $this->Log('Receiver check for ' . $target['Name'] . ': ' . $status, KL_MESSAGE);
+                }
+                $record['check'] = ['at' => time(), 'status' => $status, 'lastSuccess' => $record['lastSuccess'] ?? null];
+                $this->SetBuffer($key, json_encode($record, JSON_THROW_ON_ERROR));
+            }
+        } catch (Throwable $failure) {
+            $this->Log('Could not read the idle receiver check state.', KL_MESSAGE);
+        } finally {
+            IPS_SemaphoreLeave($lock);
+        }
+    }
+}

@@ -1,8 +1,10 @@
-# RemoteSync 1.14.9
+# RemoteSync 1.15.0
 
 RemoteSync mirrors IP-Symcon variables between installations. The same library contains the existing sender and the new RemoteSync Receiver companion. Upgrade the existing library on each participating installation. RemoteSync then creates and configures its receiver from the saved target, root and Secrets references.
 
 For a GitHub-based upgrade, select `main` for the existing RemoteSync library in Symcon Module Control. Keep the existing sender instance and its saved configuration. Apply the same library version to destinations during the same maintenance window.
+
+Version 1.15.0 adds the five-tab Portal administration page, on-demand object trees, and sender-scheduled idle receiver checks. Opening the page reads local status and does not trigger a receiver request. See [setup, verification and recovery](docs/administration-1.15.0.md).
 
 Version 1.14.9 lets web administration recognize the native portal session cookie after passkey sign-in. Missing or ambiguous sessions still fail authentication.
 

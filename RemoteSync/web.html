@@ -2,23 +2,32 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RemoteSync administration</title>
 <style nonce="__NONCE__">
 :root{font:16px system-ui,sans-serif;color:#172c36;background:#f3f5f4}*{box-sizing:border-box}body{max-width:76rem;margin:auto;padding:1.2rem}header,section{padding:1.2rem;background:white;margin:.8rem 0;border:1px solid #ccd5d1;border-radius:.5rem}h1,h2{margin:.25rem 0 .8rem}h2{font-size:1.2rem}button,a,input,textarea{font:inherit}button,a{padding:.45rem .7rem}button{cursor:pointer}label{display:inline-flex;align-items:center;gap:.45rem;margin:.4rem}input[type=number]{width:6rem}textarea{display:block;width:100%;min-height:7rem}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:.4rem;border-bottom:1px solid #dce3e0}.scroll{overflow:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:16rem;overflow:auto}#feedback{position:sticky;bottom:0;background:#193b32;color:white;padding:.6rem}button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #037a73}
-</style></head><body><header><h1>RemoteSync</h1><p id="state"></p><nav id="nav"></nav><button id="refresh">Refresh</button> <button data-action="pause">Pause capture</button> <button data-action="enable">Resume capture</button> <button data-action="sync">Sync current values</button></header>
-<section><h2>Delivery</h2><div class="scroll"><table><thead><tr><th>Target</th><th>Lane</th><th>Ordinary pending</th><th>History pending</th><th>History bytes</th></tr></thead><tbody id="lanes"></tbody></table></div><p id="retry"></p><details><summary>Traffic counters</summary><pre id="traffic"></pre><button data-action="resetCounters">Reset counters</button></details></section>
-<section><h2>Configuration</h2><p>Drain queued delivery, then pause capture before saving or importing settings.</p><div id="properties"></div><details><summary>Targets and root mappings</summary><label for="targets">Targets</label><textarea id="targets"></textarea><label for="roots">Root mappings</label><textarea id="roots"></textarea></details>
+.tabbar{display:flex;gap:.4rem;flex-wrap:wrap}.tabbar [aria-current=page]{background:#193b32;color:white} .tree-panes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.tree ul{padding-inline-start:1.35rem}.tree>ul{max-height:29rem;overflow:auto}.tree li{margin:.25rem 0;overflow-wrap:anywhere}.tree button{padding:.15rem .35rem}.tree .match{background:#fff2ca}
+@media(max-width:700px){.tree-panes{grid-template-columns:minmax(0,1fr)}}
+</style></head><body><header><h1>RemoteSync</h1><p id="state"></p><nav id="nav"></nav><button id="refresh">Refresh current tab</button>
+<nav class="tabbar" aria-label="RemoteSync sections"><button data-tab="connections" aria-current="page">Connections</button><button data-tab="mapping">Mappings</button><button data-tab="delivery">Delivery</button><button data-tab="diagnostics">Diagnostics</button><button data-tab="admin">Administration</button></nav></header>
+<section id="connections"><h2>Connections</h2><p>Receiver checks run on this sender when a route is idle.</p><div class="scroll"><table><thead><tr><th>Route and receiver</th><th>HTTPS connection</th><th>Last acknowledged delivery</th><th>Last receiver check</th></tr></thead><tbody id="routes"></tbody></table></div></section>
+<section id="mapping" hidden><h2>Mappings</h2><label>Route <select id="tree-route"></select></label><div class="tree-panes">
+<div class="tree" id="local-tree"><h3>Local object tree</h3><label>Object ID or loaded name <input type="search"></label><button data-find="local">Find</button><p role="status"></p><ul></ul></div>
+<div class="tree" id="remote-tree"><h3>Remote destination</h3><label>Object ID or loaded name <input type="search"></label><button data-find="remote">Find</button><button id="browse-remote">Browse remote folders</button><p role="status"></p><ul></ul></div>
+</div><p id="mapping-preview"></p><button id="stage-mapping" disabled>Stage selected variables</button>
+<p>Expand a source root, select its variables, then review the draft in Administration.</p></section>
+<section id="delivery" hidden><h2>Delivery</h2><div class="scroll"><table><thead><tr><th>Target</th><th>Lane</th><th>Ordinary pending</th><th>History pending</th><th>History bytes</th></tr></thead><tbody id="lanes"></tbody></table></div><p id="retry"></p><details><summary>Traffic counters</summary><pre id="traffic"></pre><button data-action="resetCounters">Reset counters</button></details></section>
+<section id="admin" hidden><h2>Administration</h2><button data-action="pause">Pause capture</button> <button data-action="enable">Resume capture</button> <button data-action="sync">Sync current values</button> <button data-action="portal">Add to Main Portal</button><p>Drain queued delivery, then pause capture before saving or importing settings.</p><div id="properties"></div><details><summary>Targets and root mappings</summary><label for="targets">Targets</label><textarea id="targets"></textarea><label for="roots">Root mappings</label><textarea id="roots"></textarea></details>
 <h3>Variable selections</h3><p>Immediate bypasses the batching delay. Full History retains every accepted value until acknowledged. Select both when every urgent value matters.</p><label>Filter <input id="filter" type="search"></label><div class="scroll"><table><thead><tr><th>Variable</th><th>Target</th><th>Active</th><th>History</th><th>Immediate</th><th>Action</th><th>Delete</th></tr></thead><tbody id="rows"></tbody></table></div>
 <button id="validate">Validate changes</button> <button id="save">Save configuration</button>
 <h3>Configuration file</h3><a href="?action=export" download>Export JSON</a><label>Load file <input id="import" type="file" accept=".json,application/json"></label></section>
-<section><h2>Debug log</h2><pre id="debug"></pre><button data-action="clearDebug">Clear log</button></section><p id="feedback" role="status">Loading</p>
+<section id="diagnostics" hidden><h2>Diagnostics</h2><pre id="debug"></pre><button data-action="clearDebug">Clear log</button></section><p id="feedback" role="status">Loading</p>
 <script nonce="__NONCE__">
 'use strict';
 const byId = id => document.getElementById(id);
 const flags = ['Active','FullHistory','Immediate','Action','Delete'];
 const key = row => JSON.stringify([row.Folder,row.LocalRootID,row.ObjectID]);
-let status, config, selections, revision;
-const propertyLabels = {DebugMode:'Verbose debug logging',AutoCreate:'Create missing mirrors',ReplicateProfiles:'Replicate profiles',OnlyChangedValues:'Skip unchanged ordinary values',LaneCount:'Lanes',RequestTimeout:'Request timeout (s)',LocalPasswordModuleID:'Secrets instance ID',LocalServerKey:'Local server key',BatchIntervalMs:'Batch window (ms)',MaxBufferSize:'Ordinary queue limit',PerformanceInterval:'Metrics interval (s)',WebEnabled:'Enable web administration',PortalInstanceID:'Portal instance ID',DocumentationInstanceID:'Documentation instance ID'};
+let status, config, selections, revision, currentTab = 'connections';
+const propertyLabels = {DebugMode:'Verbose debug logging',AutoCreate:'Create missing mirrors',ReplicateProfiles:'Replicate profiles',OnlyChangedValues:'Skip unchanged ordinary values',LaneCount:'Lanes',RequestTimeout:'Request timeout (s)',IdleCheckInterval:'Idle check interval (s)',LocalPasswordModuleID:'Secrets instance ID',LocalServerKey:'Local server key',BatchIntervalMs:'Batch window (ms)',MaxBufferSize:'Ordinary queue limit',PerformanceInterval:'Metrics interval (s)',WebEnabled:'Enable web administration',PortalInstanceID:'Portal instance ID',DocumentationInstanceID:'Documentation instance ID'};
 function cell(tr,value){const td=tr.insertCell();td.textContent=value;return td;}
 function renderRows(){
-    const body=byId('rows');body.replaceChildren();const filter=byId('filter').value.toLowerCase();
+    const body=byId('rows');body.replaceChildren();const filter=byId('filter').value.toLowerCase();if(!selections)return;
     for(const row of selections.values()){
         const name=(row.Name||'Variable')+' ('+row.ObjectID+')';
         if(!(name+' '+row.Folder).toLowerCase().includes(filter)) continue;
@@ -52,19 +61,54 @@ async function api(action,extra={}){
     const result=await response.json();if(!response.ok||!result.ok)throw Error(result.error||'Request failed');return result.message;
 }
 async function refresh(){
-    const response=await fetch('?action=status');if(!response.ok)throw Error('Cannot load status. Sign in again if the session has expired.');
-    status=await response.json();config=structuredClone(status.config);revision=status.revision;renderConfig(status.selections);
-    byId('state').textContent='Version '+status.version+' · Capture '+(config.Properties.SyncEnabled?'enabled':'paused');
-    byId('lanes').replaceChildren();for(const lane of status.delivery.lanes){const r=byId('lanes').insertRow();for(const k of ['folder','lane','normalPending','historyPending','historyBytes'])cell(r,lane[k]);}
-    byId('retry').textContent=Object.keys(status.delivery.retry).length+' lanes in transport retry';
-    byId('traffic').textContent=JSON.stringify(status.traffic,null,2);byId('debug').textContent=status.debug||'No entries';
-    byId('nav').replaceChildren();for(const [k,title] of [['portal','Portal'],['documentation','Documentation']])if(status[k]){const a=document.createElement('a');a.href=status[k];a.textContent=title;byId('nav').append(a);}
+    status = await read('summary');
+    byId('state').textContent = 'Version ' + status.version + ' · Capture ' + (status.capture ? 'enabled' : 'paused');
+    byId('nav').replaceChildren();
+    for (const [field, title] of [['portal', '← Main Portal'], ['documentation', 'Documentation']]) {
+        if (!status[field]) continue;
+        const link = document.createElement('a');
+        link.href = status[field];
+        link.textContent = title;
+        byId('nav').append(link);
+    }
+    if (currentTab === 'connections') renderConnections();
+    if (currentTab === 'delivery') {
+        const {delivery, traffic} = await read('delivery');
+        byId('lanes').replaceChildren();
+        for (const lane of delivery.lanes) {
+            const row = byId('lanes').insertRow();
+            for (const field of ['folder','lane','normalPending','historyPending','historyBytes']) cell(row, lane[field]);
+        }
+        byId('retry').textContent = Object.keys(delivery.retry).length + ' lanes in transport retry';
+        byId('traffic').textContent = JSON.stringify(traffic, null, 2);
+    }
+    if (currentTab === 'diagnostics') byId('debug').textContent = (await read('diagnostics')).debug || 'No entries';
+    if (currentTab === 'mapping' || currentTab === 'admin') await loadConfiguration();
+    if (currentTab === 'mapping' && !byId('tree-route').options.length) await selectTreeRoute();
 }
 async function run(task){try{const result=await task();byId('feedback').textContent=typeof result==='object'?JSON.stringify(result):result||'Ready';}catch(e){byId('feedback').textContent=e.message;}}
-for(const button of document.querySelectorAll('[data-action]'))button.onclick=()=>run(async()=>{const msg=await api(button.dataset.action);await refresh();return msg;});
+for (const button of document.querySelectorAll('[data-action]')) button.onclick = () => run(async () => {
+    const action = button.dataset.action;
+    const message = await api(action);
+    if (config && (action === 'pause' || action === 'enable')) {
+        const fresh = await read('configuration');
+        const previous = structuredClone(savedConfiguration);
+        previous.Properties.SyncEnabled = fresh.config.Properties.SyncEnabled;
+        if (JSON.stringify(previous) === JSON.stringify(fresh.config)) {
+            config.Properties.SyncEnabled = fresh.config.Properties.SyncEnabled;
+            revision = fresh.revision;
+            savedConfiguration = structuredClone(fresh.config);
+        } else {
+            throw Error('Capture state changed. Configuration also changed elsewhere. Keep this draft open until you reconcile it.');
+        }
+    }
+    await refresh();
+    return message;
+});
 byId('refresh').onclick=()=>run(refresh);byId('filter').oninput=renderRows;
 byId('validate').onclick=()=>run(()=>api('validate',{config:currentConfig()}));
-byId('save').onclick=()=>run(async()=>{const msg=await api('save',{config:currentConfig(),revision});await refresh();return msg;});
+byId('save').onclick=()=>run(async()=>{const msg=await api('save',{config:currentConfig(),revision});config=undefined;await refresh();return msg;});
 byId('import').onchange=()=>run(async()=>{const file=byId('import').files[0];if(!file)return;const data=JSON.parse(await file.text());const verdict=await api('validate',{config:data});if(!verdict.valid)throw Error(verdict.issues.join(' '));config=data;renderConfig([]);return 'File validated. Review and save to apply.';});
+__TREE_SCRIPT__
 run(refresh);
 </script></body></html>
