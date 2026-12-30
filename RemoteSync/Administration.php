@@ -146,6 +146,7 @@ trait RemoteSyncAdministration
                     'portal' => $portal ? '/hook/alarm_portal_' . $portal : '',
                     'documentation' => $this->ReadPropertyInteger('DocumentationInstanceID') ? '/hook/alarm_documentation_' . $this->ReadPropertyInteger('DocumentationInstanceID') : '',
                     'csrf' => $this->csrf($vault, (int) floor(time() / 3600)),
+                    'sender' => ['id' => $this->InstanceID, 'name' => IPS_GetName(0), 'instance' => IPS_GetName($this->InstanceID)],
                     'connections' => $this->connectionSummary()
                 ], JSON_THROW_ON_ERROR);
                 return;
@@ -179,7 +180,7 @@ trait RemoteSyncAdministration
                     $result = ['delivery' => json_decode($this->GetDeliveryStatus(), true), 'traffic' => json_decode($this->GetTrafficStatistics(), true)];
                 } else {
                     $debug = IPS_GetObjectIDByIdent('Debug', $this->InstanceID);
-                    $result = ['debug' => $debug ? GetValue($debug) : ''];
+                    $result = ['debug' => $debug ? GetValue($debug) : '', 'levels' => ['error' => KL_ERROR, 'warning' => KL_WARNING, 'info' => KL_MESSAGE]];
                 }
                 header('Content-Type: application/json');
                 echo json_encode($result, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
@@ -196,8 +197,10 @@ trait RemoteSyncAdministration
             }
             if($action!=='')throw new RuntimeException('Unknown page action.');
             $nonce=bin2hex(random_bytes(16));header("Content-Security-Policy: default-src 'none'; script-src 'nonce-$nonce'; style-src 'nonce-$nonce'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");header('Content-Type: text/html; charset=utf-8');
-            $script = file_get_contents(__DIR__ . '/web-tree.js') . "\n" . file_get_contents(__DIR__ . '/web-connections.js');
-            $page = str_replace('__TREE_SCRIPT__', $script, file_get_contents(__DIR__ . '/web.html'));
+            $script = implode("\n", array_map(static fn(string $file): string => file_get_contents(__DIR__ . '/' . $file),
+                ['web-dashboard.js', 'web-tree.js', 'web-connections.js']));
+            $page = str_replace(['__TREE_SCRIPT__', '__DASHBOARD_STYLE__'], [$script, file_get_contents(__DIR__ . '/web-dashboard.css')],
+                file_get_contents(__DIR__ . '/web.html'));
             echo str_replace('__NONCE__', $nonce, $page);
         }catch(Throwable $e){http_response_code(400);header('Content-Type: application/json');echo json_encode(['ok'=>false,'error'=>$e instanceof JsonException?'Invalid JSON.':$e->getMessage()],JSON_INVALID_UTF8_SUBSTITUTE);}
     }

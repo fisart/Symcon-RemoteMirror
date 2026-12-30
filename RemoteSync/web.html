@@ -1,19 +1,41 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RemoteSync administration</title>
-<style nonce="__NONCE__">
-:root{font:16px system-ui,sans-serif;color:#172c36;background:#f3f5f4}*{box-sizing:border-box}body{max-width:76rem;margin:auto;padding:1.2rem}header,section{padding:1.2rem;background:white;margin:.8rem 0;border:1px solid #ccd5d1;border-radius:.5rem}h1,h2{margin:.25rem 0 .8rem}h2{font-size:1.2rem}button,a,input,textarea{font:inherit}button,a{padding:.45rem .7rem}button{cursor:pointer}label{display:inline-flex;align-items:center;gap:.45rem;margin:.4rem}input[type=number]{width:6rem}textarea{display:block;width:100%;min-height:7rem}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:.4rem;border-bottom:1px solid #dce3e0}.scroll{overflow:auto}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:16rem;overflow:auto}#feedback{position:sticky;bottom:0;background:#193b32;color:white;padding:.6rem}button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #037a73}
-.tabbar{display:flex;gap:.4rem;flex-wrap:wrap}.tabbar [aria-current=page]{background:#193b32;color:white} .tree-panes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.tree ul{padding-inline-start:1.35rem}.tree>ul{max-height:29rem;overflow:auto}.tree li{margin:.25rem 0;overflow-wrap:anywhere}.tree button{padding:.15rem .35rem}.tree .match{background:#fff2ca}
-@media(max-width:700px){.tree-panes{grid-template-columns:minmax(0,1fr)}}
-</style></head><body><header><h1>RemoteSync</h1><p id="state"></p><nav id="nav"></nav><button id="refresh">Refresh current tab</button>
-<nav class="tabbar" aria-label="RemoteSync sections"><button data-tab="connections" aria-current="page">Connections</button><button data-tab="mapping">Mappings</button><button data-tab="delivery">Delivery</button><button data-tab="diagnostics">Diagnostics</button><button data-tab="admin">Administration</button></nav></header>
-<section id="connections"><h2>Connections</h2><p>Receiver checks run on this sender when a route is idle.</p><div class="scroll"><table><thead><tr><th>Route and receiver</th><th>HTTPS connection</th><th>Last acknowledged delivery</th><th>Last receiver check</th></tr></thead><tbody id="routes"></tbody></table></div><details id="manage-connections"><summary>Manage targets, folders and selections</summary></details></section>
-<section id="mapping" hidden><div id="connection-controls"><h2>Manage connections</h2>
-<h3>1. Remote targets and connection setup</h3>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RemoteSync administration</title>
+<style nonce="__NONCE__">__DASHBOARD_STYLE__</style>
+</head>
+<body>
+<header class="mast"><div class="wrap mast-inner">
+  <div class="brand"><span class="brand-mark" aria-hidden="true">↔</span><div><strong>RemoteSync</strong><small id="sender-label">Administration</small></div></div>
+  <div class="mast-tools"><span id="state" class="capture-pill"></span><nav id="nav" aria-label="Portal links"></nav><button id="refresh" type="button">Refresh current tab</button></div>
+</div></header>
+<nav class="navigation" aria-label="RemoteSync sections"><div class="wrap tabbar">
+  <button data-tab="connections" aria-current="page">Connections</button><button data-tab="delivery">Delivery</button><button data-tab="diagnostics">Diagnostics</button><button data-tab="admin">Administration</button>
+</div></nav>
+<main class="wrap">
+<section id="connections">
+  <div class="page-title"><h1>Connections</h1><p>Monitor delivery and receiver health, then set up folders and selections on the same route.</p></div>
+  <div class="stats" id="connection-stats"></div>
+  <div class="connection-grid">
+    <article class="panel"><div class="panel-head"><h2>Connection health</h2><div class="toggle" aria-label="Connection view"><button id="view-map" aria-pressed="true">Map</button><button id="view-matrix" aria-pressed="false">Matrix</button></div></div>
+      <div id="route-map" class="route-map"></div><div id="route-matrix" class="scroll" hidden></div>
+      <p class="hint legend"><span>● Reachable</span><span>● Needs attention</span><span>○ Unknown or paused</span><span>Checks run on the sender</span></p>
+    </article>
+    <aside id="route-detail" class="panel route-detail" aria-label="Selected route"></aside>
+  </div>
+  <article class="panel inventory"><div class="panel-head"><h2>Route inventory</h2><label class="inline-field">Show <select id="route-filter"><option value="all">All routes</option><option value="mapped">Mapped</option><option value="unmapped">Unmapped</option></select></label></div>
+    <div class="scroll"><table><thead><tr><th>Route</th><th>HTTPS connection</th><th>Root pairs</th><th>Last acknowledged delivery</th><th>Last receiver check</th></tr></thead><tbody id="routes"></tbody></table></div>
+  </article>
+  <details class="panel manage" id="manage-connections"><summary>Manage targets, folders and selections</summary>
+  <div id="connection-controls"><h2>Manage connections</h2>
+<div class="editor-step"><h3>1 · Remote targets and connection setup</h3>
 <label>Route <select id="tree-route"></select></label>
 <div><label>Folder name <input id="target-name"></label><label>Remote server key <input id="target-key" list="target-keys"></label><datalist id="target-keys"></datalist>
 <label>Remote script root ID <input id="target-script" type="number" min="10000" max="99999"></label><label>Remote Secrets ID <input id="target-secrets" type="number" min="10000" max="99999"></label></div>
 <div><button id="new-target">Add target</button> <button id="stage-target">Stage target</button> <button id="remove-target">Remove unused target</button> <button id="verify-companion">Verify saved companion</button></div>
-<h3>2. Pair source and destination folders</h3>
+</div><div class="editor-step"><h3>2 · Pair source and destination folders</h3>
 <label>Saved source root <select id="selected-root"></select></label>
 <label>Source ID <input id="draft-source" type="number" min="1"></label><label>Destination ID <input id="draft-destination" type="number" min="1"></label>
 <button id="stage-root">Stage folder pair</button> <button id="remove-root">Remove folder pair</button>
@@ -21,21 +43,50 @@
 <div class="tree" id="local-tree"><h3>Local object tree</h3><label>Object ID or name <input type="search"></label><button data-find="local">Find</button><button id="browse-local">Browse installation</button><p role="status"></p><ul></ul></div>
 <div class="tree" id="remote-tree"><h3>Remote destination</h3><label>Object ID or name <input type="search"></label><button data-find="remote">Find</button><button id="browse-remote">Browse remote folders</button><p role="status"></p><ul></ul></div>
 </div><p id="mapping-preview"></p><button id="stage-mapping" disabled>Stage selected variables</button>
-<h3>3. Individual selections per target</h3>
+</div><div class="editor-step"><h3>3 · Individual selections per target</h3>
 <p>Choose a saved or staged source root to edit Sync, Full History, Immediate, Reverse Action and Delete Remote.</p>
 <label>Filter variables by ID or name <input id="route-variable-filter" type="search"></label>
 <label>Selection filter <select id="route-selection-filter"><option value="">All</option><option value="Active">Sync</option><option value="FullHistory">Full History</option><option value="Immediate">Immediate</option><option value="Action">Reverse Action</option><option value="Delete">Delete Remote</option></select></label>
 <div id="route-batch"></div>
 <p id="route-variables-status" role="status"></p>
 <div class="scroll"><table><thead><tr><th>ID and variable name</th><th>Sync</th><th>Full History</th><th>Immediate</th><th>Reverse Action</th><th>Delete Remote</th></tr></thead><tbody id="route-variables"></tbody></table></div>
-<button id="route-prev">Previous page</button> <button id="route-next">Next page</button> <button id="connection-save">Save all staged changes</button>
-<p>Drain delivery and pause capture before saving. Remote deletions remain pending until synchronization runs.</p></div></section>
-<section id="delivery" hidden><h2>Delivery</h2><div class="scroll"><table><thead><tr><th>Target</th><th>Lane</th><th>Ordinary pending</th><th>History pending</th><th>History bytes</th></tr></thead><tbody id="lanes"></tbody></table></div><p id="retry"></p><details><summary>Traffic counters</summary><pre id="traffic"></pre><button data-action="resetCounters">Reset counters</button></details></section>
-<section id="admin" hidden><h2>Administration</h2><button data-action="pause">Pause capture</button> <button data-action="enable">Resume capture</button> <button data-action="sync">Sync current values</button> <button data-action="portal">Add to Main Portal</button><p>Drain queued delivery, then pause capture before saving or importing settings.</p><div id="properties"></div><details><summary>Targets and root mappings</summary><label for="targets">Targets</label><textarea id="targets"></textarea><label for="roots">Root mappings</label><textarea id="roots"></textarea></details>
-<h3>Variable selections</h3><p>Immediate bypasses the batching delay. Full History retains every accepted value until acknowledged. Select both when every urgent value matters.</p><label>Filter <input id="filter" type="search"></label><div class="scroll"><table><thead><tr><th>Variable</th><th>Target</th><th>Active</th><th>History</th><th>Immediate</th><th>Action</th><th>Delete</th></tr></thead><tbody id="rows"></tbody></table></div>
-<button id="validate">Validate changes</button> <button id="save">Save configuration</button>
-<h3>Configuration file</h3><a href="?action=export" download>Export JSON</a><label>Load file <input id="import" type="file" accept=".json,application/json"></label></section>
-<section id="diagnostics" hidden><h2>Diagnostics</h2><pre id="debug"></pre><button data-action="clearDebug">Clear log</button></section><p id="feedback" role="status">Loading</p>
+<button id="route-prev">Previous page</button> <button id="route-next">Next page</button> <button id="connection-save" class="primary">Save all staged changes</button>
+<p class="hint">Drain delivery and pause capture before saving. Remote deletions remain pending until synchronization runs.</p></div></div>
+  <details class="advanced"><summary>Advanced route configuration</summary><label for="targets">Targets JSON</label><textarea id="targets"></textarea><label for="roots">Root mappings JSON</label><textarea id="roots"></textarea></details>
+  </details>
+</section>
+<section id="delivery" hidden>
+  <div class="page-title"><h1>Delivery</h1><p>View ordinary and Full History queues, retries and actual sender traffic.</p></div>
+  <div class="stats" id="delivery-stats"></div>
+  <div class="connection-grid delivery-grid">
+    <article class="panel"><div class="panel-head"><h2>Route queues</h2><label class="inline-field">Route <select id="delivery-route"></select></label></div>
+      <div id="lane-balances"></div><div class="scroll"><table><thead><tr><th>Target</th><th>Lane</th><th>Ordinary pending</th><th>History pending</th><th>History bytes</th></tr></thead><tbody id="lanes"></tbody></table></div><p id="retry" class="hint"></p>
+    </article>
+    <article class="panel"><h2>Sender traffic</h2><p class="hint" id="traffic-since"></p><dl id="traffic-summary" class="metrics"></dl><details class="advanced"><summary>Raw counters</summary><pre id="traffic"></pre><button data-action="resetCounters">Reset counters</button></details></article>
+  </div>
+</section>
+<section id="diagnostics" hidden>
+  <div class="page-title"><h1>Diagnostics</h1><p>Review the sender’s recorded messages and recent failures.</p></div>
+  <article class="panel"><div class="panel-head"><h2>Event timeline</h2><div class="filters"><label class="inline-field">Find <input id="event-search" type="search" placeholder="Message, ID or date"></label><label class="inline-field">Severity <select id="event-level"><option value="all">All messages</option><option value="error">Errors</option><option value="warning">Warnings</option><option value="info">Info</option></select></label></div></div>
+    <p id="event-count" class="hint"></p><ol class="timeline" id="events"></ol><details class="advanced"><summary>Raw debug log</summary><pre id="debug"></pre><button data-action="clearDebug">Clear log</button></details>
+  </article>
+</section>
+<section id="admin" hidden>
+  <div class="page-title"><h1>Administration</h1><p>Manage the sender, Portal access and configuration backups.</p></div>
+  <div class="connection-grid admin-grid"><article class="panel"><h2>Sender operations</h2>
+    <div class="task"><div><strong>Capture</strong><p class="hint">Pause this sender before applying configuration changes.</p></div><div class="actions"><button data-action="pause">Pause capture</button><button data-action="enable">Resume capture</button></div></div>
+    <div class="task"><div><strong>Synchronize current values</strong><p class="hint">Queue a fresh delivery of the active selections.</p></div><button data-action="sync">Sync current values</button></div>
+    <div class="task"><div><strong>Portal entry</strong><p class="hint">Register the sender in its configured Main Portal.</p></div><button data-action="portal">Add to Main Portal</button></div>
+  </article><article class="panel"><h2>Configuration backup</h2><p class="hint">Drain delivery and pause capture before restoring a configuration.</p>
+    <div class="actions"><a class="button" href="?action=export" download>Export JSON</a><label>Load file <input id="import" type="file" accept=".json,application/json"></label></div>
+  </article></div>
+  <article class="panel settings"><h2>Sender settings</h2><p class="hint">Edit route mappings and variable selections under Connections.</p><div id="properties"></div>
+    <div class="actions"><button id="validate">Validate changes</button><button id="save" class="primary">Save configuration</button></div>
+  </article>
+</section>
+<p id="feedback" class="feedback" role="status">Loading</p>
+</main>
+<footer class="wrap footer"><span>RemoteSync · IP-Symcon</span><span>Live sender · health from recorded checks</span></footer>
 <script nonce="__NONCE__">
 'use strict';
 const byId = id => document.getElementById(id);
@@ -44,16 +95,6 @@ const key = row => JSON.stringify([row.Folder,row.LocalRootID,row.ObjectID]);
 let status, config, selections, revision, currentTab = 'connections';
 const propertyLabels = {DebugMode:'Verbose debug logging',AutoCreate:'Create missing mirrors',ReplicateProfiles:'Replicate profiles',OnlyChangedValues:'Skip unchanged ordinary values',LaneCount:'Lanes',RequestTimeout:'Request timeout (s)',IdleCheckInterval:'Idle check interval (s)',LocalPasswordModuleID:'Secrets instance ID',LocalServerKey:'Local server key',BatchIntervalMs:'Batch window (ms)',MaxBufferSize:'Ordinary queue limit',PerformanceInterval:'Metrics interval (s)',WebEnabled:'Enable web administration',PortalInstanceID:'Portal instance ID',DocumentationInstanceID:'Documentation instance ID'};
 function cell(tr,value){const td=tr.insertCell();td.textContent=value;return td;}
-function renderRows(){
-    const body=byId('rows');body.replaceChildren();const filter=byId('filter').value.toLowerCase();if(!selections)return;
-    for(const row of selections.values()){
-        const name=(row.Name||'Variable')+' ('+row.ObjectID+')';
-        if(!(name+' '+row.Folder).toLowerCase().includes(filter)) continue;
-        const tr=body.insertRow();cell(tr,name);cell(tr,row.Folder);
-        for(const flag of flags){const box=document.createElement('input');box.type='checkbox';box.checked=!!row[flag];box.setAttribute('aria-label',flag+' '+name);
-            box.onchange=()=>{row[flag]=box.checked;row.edited=true;if(flag==='Delete'&&box.checked){row.Active=false;row.FullHistory=false;renderRows();}};tr.insertCell().append(box);}
-    }
-}
 function renderConfig(rows){
     const container=byId('properties');container.replaceChildren();
     for(const [field,title] of Object.entries(propertyLabels)){
@@ -67,7 +108,6 @@ function renderConfig(rows){
     for(const [id,field] of [['targets','Targets'],['roots','Roots']])byId(id).value=JSON.stringify(JSON.parse(config.Properties[field]),null,2);
     selections=new Map(rows.map(row=>[key(row),{...row}]));
     for(const row of JSON.parse(config.Attributes.SyncListCache))selections.set(key(row),{...selections.get(key(row)),...row,saved:true});
-    renderRows();
 }
 function currentConfig(){
     for(const [id,field] of [['targets','Targets'],['roots','Roots']])config.Properties[field]=JSON.stringify(JSON.parse(byId(id).value));
@@ -81,6 +121,7 @@ async function api(action,extra={}){
 async function refresh(){
     status = await read('summary');
     byId('state').textContent = 'Version ' + status.version + ' · Capture ' + (status.capture ? 'enabled' : 'paused');
+    byId('sender-label').textContent = status.sender?.instance || status.sender?.name || 'Administration';
     byId('nav').replaceChildren();
     for (const [field, title] of [['portal', '← Main Portal'], ['documentation', 'Documentation']]) {
         if (!status[field]) continue;
@@ -91,19 +132,14 @@ async function refresh(){
     }
     if (currentTab === 'connections') renderConnections();
     if (currentTab === 'delivery') {
-        const {delivery, traffic} = await read('delivery');
-        byId('lanes').replaceChildren();
-        for (const lane of delivery.lanes) {
-            const row = byId('lanes').insertRow();
-            for (const field of ['folder','lane','normalPending','historyPending','historyBytes']) cell(row, lane[field]);
-        }
-        byId('retry').textContent = Object.keys(delivery.retry).length + ' lanes in transport retry';
-        byId('traffic').textContent = JSON.stringify(traffic, null, 2);
+        deliverySnapshot = await read('delivery');
+        renderDelivery();
     }
-    if (currentTab === 'diagnostics') byId('debug').textContent = (await read('diagnostics')).debug || 'No entries';
-    if (currentTab === 'mapping' || currentTab === 'admin') await loadConfiguration();
-    if (currentTab === 'mapping') await openConnectionControls();
-    if (currentTab === 'admin') renderRows();
+    if (currentTab === 'diagnostics') {
+        diagnosticSnapshot = await read('diagnostics');
+        renderDiagnostics();
+    }
+    if (currentTab === 'admin') await loadConfiguration();
 }
 async function run(task){try{const result=await task();byId('feedback').textContent=typeof result==='object'?JSON.stringify(result):result||'Ready';}catch(e){byId('feedback').textContent=e.message;}}
 for (const button of document.querySelectorAll('[data-action]')) button.onclick = () => run(async () => {
@@ -124,7 +160,7 @@ for (const button of document.querySelectorAll('[data-action]')) button.onclick 
     await refresh();
     return message;
 });
-byId('refresh').onclick=()=>run(refresh);byId('filter').oninput=renderRows;
+byId('refresh').onclick=()=>run(refresh);
 byId('validate').onclick=()=>run(()=>api('validate',{config:currentConfig()}));
 async function saveWebConfiguration() {
     const selected = byId('tree-route').value;
@@ -134,6 +170,7 @@ async function saveWebConfiguration() {
     await loadConfiguration();
     await refresh();
     if (byId('connection-controls').offsetWidth) await resetTargetOptions(selected);
+    else byId('tree-route').replaceChildren();
     return message;
 }
 byId('save').onclick=()=>run(saveWebConfiguration);
