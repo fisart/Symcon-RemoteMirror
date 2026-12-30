@@ -120,6 +120,82 @@ trait RemoteSyncAdministration
                         $this->validateWebMappingPaths($this->validatedConfig($json));
                         $r=$this->importNative($json,$body['revision']);if(!$r['status'])throw new RuntimeException(implode(' ',$r['messages']));$message=implode(' ',$r['messages']);break;
                     case 'validate':$message=json_decode($this->ValidateConfigurationBackup(json_encode($body['config']??null,JSON_THROW_ON_ERROR)),true);break;
+                    case 'discover-target':
+                        $id = $this->ReadPropertyInteger('LocalPasswordModuleID');
+                        $key = $body['key'] ?? null;
+                        $folder = $body['folder'] ?? 0;
+                        $secrets = $body['secrets'] ?? 0;
+                        if (!$id || !is_string($key) || !is_int($folder) || !is_int($secrets) ||
+                            $folder < 0 || $folder > 99999 || $secrets < 0 || $secrets > 99999 ||
+                            !function_exists('SEC_GetKeys') || !function_exists('SEC_GetSecret') ||
+                            !in_array($key, json_decode(SEC_GetKeys($id), true, 32, JSON_THROW_ON_ERROR) ?? [], true)) {
+                            throw new RuntimeException('Select an available Password Manager key and valid object IDs.');
+                        }
+                        $lock = 'RS_TargetDiscovery_' . $this->InstanceID;
+                        if (!IPS_SemaphoreEnter($lock, 0)) throw new RuntimeException('Another target lookup is running. Try again in a moment.');
+                        try {
+                            try {
+                                $connection = RemoteSyncConnectionV2::credentials(SEC_GetSecret($id, $key));
+                                $deadline = hrtime(true) + 3_000_000_000;
+                                $remote = static function (string $method, array $params = []) use ($connection, $deadline) {
+                                    if (hrtime(true) >= $deadline) throw new RuntimeException('Target discovery time limit reached.');
+                                    return RemoteSyncConnectionV2::call($connection, $method, $params, 2, null, true);
+                                };
+                                $server = $remote('IPS_GetName', [0]);
+                                if (!is_string($server) || $server === '') throw new RuntimeException('Invalid server name.');
+                            } catch (Throwable $e) {
+                                throw new RuntimeException('Could not verify this key as a Symcon HTTPS connection. Check the saved endpoint and API permissions.');
+                            }
+                            $host = parse_url($connection['url'], PHP_URL_HOST);
+                            $message = ['server' => $server, 'endpoint' => $connection['url'],
+                                'type' => str_ends_with(strtolower($host), '.ipmagic.de') ? 'IPMagic' : 'Own domain',
+                                'folder' => 0, 'folderName' => '', 'secrets' => 0, 'returnKey' => false];
+                            $saved = array_filter(json_decode($this->ReadPropertyString('Targets'), true, 32, JSON_THROW_ON_ERROR),
+                                static fn(array $target): bool => $target['RemoteKey'] === $key);
+                            try {
+                                if (!$folder) {
+                                    $roots = array_values(array_unique(array_column($saved, 'RemoteScriptRootID')));
+                                    if (count($roots) === 1) $folder = $roots[0];
+                                    if (!$roots) {
+                                        $receivers = $remote('IPS_GetInstanceListByModuleID', [self::RECEIVER_MODULE]);
+                                        if (is_array($receivers) && count($receivers) === 1) {
+                                            $folder = $remote('IPS_GetObject', [reset($receivers)])['ParentID'] ?? 0;
+                                        }
+                                    }
+                                }
+                                if ($folder > 0) {
+                                    $object = $remote('IPS_GetObject', [$folder]);
+                                    if (in_array($object['ObjectType'] ?? null, [0, 1], true)) {
+                                        $message['folder'] = $folder;
+                                        $message['folderName'] = $object['ObjectName'];
+                                    }
+                                }
+                            } catch (Throwable $e) {
+                                // This API account may allow connection verification and deny object metadata.
+                            }
+                            try {
+                                $adapters = $remote('IPS_GetInstanceListByModuleID', [RemoteSyncSecrets::OLD]);
+                                $savedAdapters = array_values(array_unique(array_filter(array_column($saved, 'RemoteSecretsID'))));
+                                if (!$secrets && count($savedAdapters) === 1 && is_array($adapters) && in_array($savedAdapters[0], $adapters, true)) {
+                                    $secrets = $savedAdapters[0];
+                                }
+                                if (!$secrets && is_array($adapters) && count($adapters) === 1) $secrets = reset($adapters);
+                                if ($secrets && is_array($adapters) && in_array($secrets, $adapters, true)) {
+                                    $message['secrets'] = $secrets;
+                                    if (!empty($body['reverse'])) {
+                                        $keys = $remote('SEC_GetKeys', [$secrets]);
+                                        if (is_string($keys)) $keys = json_decode($keys, true, 32, JSON_THROW_ON_ERROR);
+                                        $returnKey = $this->ReadPropertyString('LocalServerKey');
+                                        $message['returnKey'] = $returnKey !== '' && is_array($keys) && in_array($returnKey, $keys, true);
+                                    }
+                                }
+                            } catch (Throwable $e) {
+                                // Leave unavailable suggestions unset and let the wizard explain the fallback.
+                            }
+                        } finally {
+                            IPS_SemaphoreLeave($lock);
+                        }
+                        break;
                     case 'enable':$this->SetSynchronization(true);$message='Synchronization enabled. Queued history will resume.';break;
                     case 'pause':$this->SetSynchronization(false);$message='Synchronization paused. New source events are not captured while paused; pending history is retained.';break;
                     case 'sync':$this->ProcessSync();$message='Current values queued.';break;
@@ -160,7 +236,16 @@ trait RemoteSyncAdministration
                 $id = $this->ReadPropertyInteger('LocalPasswordModuleID');
                 $keys = $id > 0 && function_exists('SEC_GetKeys') ? json_decode(SEC_GetKeys($id), true, 32, JSON_THROW_ON_ERROR) : [];
                 header('Content-Type: application/json');
-                echo json_encode(['keys' => array_values(array_filter($keys ?? [], 'is_string'))], JSON_THROW_ON_ERROR);
+                $configured = [];
+                $senders = IPS_GetInstanceListByModuleID(IPS_GetInstance($this->InstanceID)['ModuleInfo']['ModuleID']);
+                foreach ($senders as $sender) {
+                    if ((int) IPS_GetProperty($sender, 'LocalPasswordModuleID') !== $id) continue;
+                    foreach (json_decode(IPS_GetProperty($sender, 'Targets'), true) ?? [] as $target) {
+                        if (isset($target['RemoteKey'], $target['Name'])) $configured[$target['RemoteKey']][] = $target['Name'];
+                    }
+                }
+                echo json_encode(['keys' => array_values(array_filter($keys ?? [], 'is_string')),
+                    'configured' => (object) $configured], JSON_THROW_ON_ERROR);
                 return;
             }
             if ($action === 'root-selection') {

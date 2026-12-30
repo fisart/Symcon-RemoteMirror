@@ -2,7 +2,10 @@ let editableTarget = '';
 let connectionVariables = [];
 let variablePage = 0;
 let variablesRequest = 0;
-let targetKeysLoaded = false;
+let setupView = 'status';
+let wizardStep = 1;
+let wizardServer;
+let wizardPending = false;
 
 function connectionRoots() {
     return config ? JSON.parse(byId('roots').value).filter(pair => pair.TargetFolder === byId('tree-route').value) : [];
@@ -14,20 +17,9 @@ function connectionTargets() {
 
 async function openConnectionControls(folder = '') {
     await loadConfiguration();
-    if (!targetKeysLoaded) {
-        try {
-            const result = await read('connection-options');
-            for (const name of result.keys) byId('target-keys').append(new Option(name, name));
-            targetKeysLoaded = true;
-        } catch {
-            byId('target-key').placeholder = 'Enter the existing Secrets reference';
-        }
-    }
-    if (!byId('tree-route').options.length) await resetTargetOptions(folder || selectedRoute);
-    else if (folder && byId('tree-route').value !== folder && connectionTargets().some(route => route.Name === folder)) {
-        byId('tree-route').value = folder;
-        await selectTreeRoute();
-    }
+    const selected = folder || byId('tree-route').value || selectedRoute;
+    if (!byId('tree-route').options.length || selected !== byId('tree-route').value) await resetTargetOptions(selected);
+    else renderSetup();
 }
 
 async function resetTargetOptions(selected = '') {
@@ -38,35 +30,172 @@ async function resetTargetOptions(selected = '') {
     await selectTreeRoute();
 }
 
-function loadTargetEditor() {
-    editableTarget = byId('tree-route').value;
-    const target = connectionTargets().find(value => value.Name === editableTarget);
-    byId('target-name').value = target?.Name ?? '';
-    byId('target-key').value = target?.RemoteKey ?? '';
-    byId('target-script').value = target?.RemoteScriptRootID ?? '';
-    byId('target-secrets').value = target?.RemoteSecretsID ?? '';
+function renderSetup() {
+    const name = byId('tree-route').value;
+    const target = connectionTargets().find(value => value.Name === name);
+    const saved = JSON.parse(savedConfiguration.Properties.Targets).find(value => value.Name === name);
+    const routes = byId('setup-targets');
+    routes.replaceChildren(...connectionTargets().map(entry => {
+        const button = treeButton(entry.Name, () => run(() => manageRoute(entry.Name)));
+        button.setAttribute('aria-pressed', String(name === entry.Name));
+        const current = status.connections.find(route => route.folder === entry.Name);
+        button.append(element('small', current ? routeHealth(current).label : 'Draft target'));
+        return button;
+    }));
+    byId('setup-route').textContent = name || 'No target selected';
+    byId('target-actions').hidden = !target;
+    byId('verify-companion').disabled = !saved || JSON.stringify(saved) !== JSON.stringify(target);
+    byId('remove-target').disabled = connectionRoots().length > 0;
+    for (const button of document.querySelectorAll('[data-setup]')) {
+        button.disabled = !target || (button.dataset.setup !== 'status' && !saved);
+        button.setAttribute('aria-pressed', String(button.dataset.setup === setupView));
+        byId('setup-' + button.dataset.setup).hidden = button.dataset.setup !== setupView;
+    }
+    const panel = byId('setup-status');
+    if (!target) panel.replaceChildren(element('p', 'Add a target to start configuring a connection.', 'hint'));
+    else {
+        const route = status.connections.find(item => item.folder === name);
+        const details = element('dl', null, 'metrics');
+        metricRows(details, [
+            ['Password Manager key', target.RemoteKey],
+            ['Receiver folder', '#' + target.RemoteScriptRootID],
+            ['Remote Secrets', target.RemoteSecretsID ? '#' + target.RemoteSecretsID : 'Forward-only setup'],
+            ['Last acknowledged delivery', formatTime(route?.lastDelivery)],
+            ['Last receiver check', route ? checkLabel(route) : 'No check recorded']
+        ]);
+        panel.replaceChildren(details);
+        if (!saved) panel.append(element('p', 'Apply this draft target before verifying its companion or browsing remote folders.', 'hint'));
+    }
+    renderDraft();
 }
 
-async function stageTarget() {
-    const name = byId('target-name').value.trim();
-    const remoteKey = byId('target-key').value.trim();
-    const script = Number(byId('target-script').value);
-    const secrets = Number(byId('target-secrets').value);
-    if (!name || !remoteKey || ![script, secrets].every(id => Number.isInteger(id) && id >= 10000 && id <= 99999)) {
-        throw Error('Enter the folder name, server key, remote script root ID and remote Secrets ID.');
+async function openTargetWizard(edit = false) {
+    if (wizardPending) return;
+    editableTarget = edit ? byId('tree-route').value : '';
+    const target = connectionTargets().find(value => value.Name === editableTarget);
+    byId('target-name').value = target?.Name ?? '';
+    byId('target-script').value = target?.RemoteScriptRootID ?? '';
+    byId('target-secrets').value = target?.RemoteSecretsID || '';
+    byId('target-reverse').checked = !!target?.RemoteSecretsID;
+    byId('wizard-reverse').hidden = !byId('target-reverse').checked;
+    byId('wizard-title').textContent = edit ? 'Edit target' : 'Add target';
+    byId('target-key').replaceChildren(new Option('Choose a Password Manager key', ''));
+    wizardServer = undefined;
+    wizardPending = true;
+    byId('target-wizard').showModal();
+    showWizardStep(1, 'Loading key names…');
+    try {
+        const result = await read('connection-options');
+        const names = result.keys.slice().sort((a, b) => a.localeCompare(b, undefined, {sensitivity:'base'}));
+        const groups = ['Configured Symcon connections', 'Other Password Manager keys'].map(label => {
+            const group = document.createElement('optgroup');
+            group.label = label;
+            return group;
+        });
+        for (const name of names) {
+            const configured = Object.hasOwn(result.configured ?? {}, name) ? result.configured[name] : [];
+            const label = configured.length ? name + ' · ' + [...new Set(configured)].join(', ') : name;
+            groups[configured.length ? 0 : 1].append(new Option(label, name));
+        }
+        byId('target-key').append(...groups.filter(group => group.children.length));
+        byId('target-key').value = target?.RemoteKey ?? '';
+        byId('wizard-feedback').textContent = names.length ? '' : 'Password Manager returned no keys.';
+    } catch (error) {
+        byId('wizard-feedback').textContent = error.message;
+    } finally {
+        wizardPending = false;
+        byId('stage-target').disabled = false;
     }
+}
+
+function showWizardStep(step, feedback = '') {
+    wizardStep = step;
+    for (const [index, label] of [...document.querySelectorAll('.wizard-steps li')].entries()) {
+        byId('wizard-step-' + (index + 1)).hidden = index + 1 !== step;
+        if (index + 1 === step) label.setAttribute('aria-current', 'step');
+        else label.removeAttribute('aria-current');
+    }
+    byId('wizard-back').hidden = step === 1;
+    byId('stage-target').textContent = step === 3 ? 'Save target to draft' : 'Continue';
+    byId('stage-target').disabled = wizardPending;
+    byId('wizard-feedback').textContent = feedback;
+}
+
+function validateTargetName(name) {
     const targets = connectionTargets();
+    if (!name) throw Error('Enter a target name.');
     if (name !== editableTarget && targets.some(target => target.Name === name)) throw Error('A target with that name already exists.');
     if (editableTarget && editableTarget !== name && JSON.parse(byId('roots').value).some(pair => pair.TargetFolder === editableTarget)) {
         throw Error('Rename a target after removing its root assignments. The target name is part of mirror identity.');
     }
+}
+
+async function advanceTargetWizard() {
+    const name = byId('target-name').value.trim();
+    const remoteKey = byId('target-key').value;
+    validateTargetName(name);
+    if (!remoteKey) throw Error('Choose a Password Manager key.');
+    const existing = connectionTargets().find(target => target.Name === editableTarget && target.RemoteKey === remoteKey);
+    if (wizardStep === 1) {
+        if (wizardServer?.key !== remoteKey) {
+            const result = await api('discover-target', {key:remoteKey, folder:existing?.RemoteScriptRootID ?? 0, secrets:existing?.RemoteSecretsID ?? 0});
+            wizardServer = {...result, key:remoteKey};
+            byId('target-script').value = result.folder || existing?.RemoteScriptRootID || '';
+            byId('target-secrets').value = result.secrets || existing?.RemoteSecretsID || '';
+            byId('target-reverse').checked = !!existing?.RemoteSecretsID;
+            byId('wizard-reverse').hidden = !byId('target-reverse').checked;
+            byId('wizard-server').textContent = [result.server, result.type, result.endpoint].join(' · ');
+            byId('wizard-folder-hint').textContent = result.folder
+                ? 'Verified receiver folder: ' + result.folderName + ' (#' + result.folder + ').'
+                : 'No unique receiver folder could be verified. Enter the destination folder or category ID.';
+        }
+        showWizardStep(2);
+        byId('target-script').focus();
+        return;
+    }
+    const script = Number(byId('target-script').value);
+    const reverse = byId('target-reverse').checked;
+    let secrets = reverse ? Number(byId('target-secrets').value) : 0;
+    if (!Number.isInteger(script) || script < 10000 || script > 99999) throw Error('Enter a valid receiver folder ID.');
+    if (secrets && (!Number.isInteger(secrets) || secrets < 10000 || secrets > 99999)) throw Error('Enter a valid remote Secrets ID.');
+    if (wizardStep === 2) {
+        if (script !== wizardServer.folder || reverse) {
+            const result = await api('discover-target', {key:remoteKey, folder:script, secrets, reverse});
+            if (result.endpoint !== wizardServer.endpoint) {
+                wizardServer = undefined;
+                showWizardStep(1);
+                throw Error('The saved endpoint changed. Verify the server again.');
+            }
+            if (result.folder !== script) throw Error('That receiver folder could not be verified on the selected server.');
+            if (reverse && (!result.secrets || !result.returnKey)) {
+                throw Error('Could not verify the compatible Secrets instance and the sender’s return key. Check its ID and Password Manager access, or continue with forward-only setup.');
+            }
+            wizardServer = {...result, key:remoteKey};
+            if (reverse) {
+                secrets = result.secrets;
+                byId('target-secrets').value = secrets;
+            }
+        }
+        metricRows(byId('wizard-summary'), [
+            ['Target name', name], ['Symcon server', wizardServer.server],
+            ['HTTPS', wizardServer.type + ' · ' + wizardServer.endpoint], ['Password Manager key', remoteKey],
+            ['Receiver folder', wizardServer.folderName + ' · #' + script],
+            ['Remote Secrets', secrets ? '#' + secrets + ' · return key found' : 'Forward-only setup']
+        ]);
+        showWizardStep(3);
+        byId('stage-target').focus();
+        return;
+    }
+    const targets = connectionTargets();
     const entry = {Name:name, RemoteKey:remoteKey, RemoteScriptRootID:script, RemoteSecretsID:secrets};
     const index = targets.findIndex(target => target.Name === editableTarget);
     if (index < 0) targets.push(entry);
     else targets[index] = {...targets[index], ...entry};
     byId('targets').value = JSON.stringify(targets, null, 2);
+    byId('target-wizard').close();
+    setupView = 'status';
     await resetTargetOptions(name);
-    return 'Target staged. Save before verifying the companion or browsing its remote tree.';
+    byId('connection-save').focus();
 }
 
 async function removeTarget() {
@@ -84,7 +213,10 @@ function refreshRootPicker(selected = '') {
     const picker = byId('selected-root');
     picker.replaceChildren(new Option('Choose a source root', ''), ...roots.map(pair =>
         new Option('#' + pair.LocalRootID + ' → #' + pair.RemoteRootID, String(pair.LocalRootID))));
+    const variables = byId('variable-root');
+    variables.replaceChildren(...[...picker.options].map(option => option.cloneNode(true)));
     if (selected) picker.value = String(selected);
+    variables.value = picker.value;
     connectionVariables = [];
     variablePage = 0;
     variablesRequest++;
@@ -135,6 +267,7 @@ function removeFolderPair() {
 async function loadRootSelection() {
     const request = ++variablesRequest;
     const root = Number(byId('selected-root').value);
+    byId('variable-root').value = byId('selected-root').value;
     const pair = connectionRoots().find(entry => entry.LocalRootID === root);
     connectionVariables = [];
     variablePage = 0;
@@ -192,6 +325,7 @@ function renderSelectionPage() {
                     return;
                 }
                 setSelectionFlag(variable, field, option.checked);
+                renderDraft();
                 renderSelectionPage();
             };
             tr.insertCell().append(option);
@@ -208,6 +342,7 @@ function renderSelectionPage() {
             const button = treeButton(selectionLabels[field] + (state ? ' all' : ' none'), () => {
                 if (field === 'Delete' && state && !confirm('Stage deletion of remote mirrors for all variables in this source root?')) return;
                 for (const variable of connectionVariables) setSelectionFlag(variable, field, state);
+                renderDraft();
                 renderSelectionPage();
             });
             batch.append(button, ' ');
@@ -238,30 +373,92 @@ async function searchConnectionObjects(side, query, after = 0) {
     updateTreeStatus(side, result, (result.paths?.length ?? 0) + ' matches in this page.');
 }
 
-let managingRoute = false;
-async function manageRoute(folder) {
-    managingRoute = true;
-    const details = byId('manage-connections');
+function draftChanges() {
+    if (!config) return [];
+    const changes = [];
+    const saved = savedConfiguration.Properties;
+    const after = connectionTargets();
+    const before = JSON.parse(saved.Targets);
+    for (const target of after) {
+        const prior = before.find(entry => entry.Name === target.Name);
+        if (!prior) changes.push('Add target ' + target.Name);
+        else if (JSON.stringify(prior) !== JSON.stringify(target)) changes.push('Edit target ' + target.Name);
+    }
+    for (const target of before) {
+        if (!after.some(entry => entry.Name === target.Name)) changes.push('Remove target ' + target.Name);
+    }
+    if (JSON.stringify(JSON.parse(byId('roots').value)) !== JSON.stringify(JSON.parse(saved.Roots))) changes.push('Update source and destination folder pairs');
+    const values = [...selections.values()].filter(row => row.saved || row.edited).map(({saved, edited, ...row}) => row);
+    if (JSON.stringify(values) !== JSON.stringify(JSON.parse(savedConfiguration.Attributes.SyncListCache))) changes.push('Update variable selections');
+    if (Object.keys(saved).some(field => !['Targets','Roots'].includes(field) && saved[field] !== config.Properties[field])) changes.push('Update sender settings');
+    return changes;
+}
+
+function renderDraft() {
     try {
-        details.open = true;
-        await openConnectionControls(folder);
-        details.scrollIntoView({block:'start'});
-    } finally {
-        managingRoute = false;
+        byId('connection-draft').hidden = !draftChanges().length;
+    } catch {
+        byId('connection-draft').hidden = false;
     }
 }
 
-byId('manage-connections').ontoggle = () => {
-    if (byId('manage-connections').open && !managingRoute) run(openConnectionControls);
+async function openSetupView(view) {
+    setupView = view;
+    renderSetup();
+    if (view === 'folders') {
+        const list = byId('local-tree').querySelector('ul');
+        if (!list.children.length) await showTreePage('local', list, 0, 0, 0, 'picker');
+    }
+}
+
+async function manageRoute(folder) {
+    const setup = byId('manage-connections');
+    await openConnectionControls(folder);
+    setup.hidden = false;
+    renderConnections();
+    setup.scrollIntoView({block:'start'});
+}
+
+for (const button of document.querySelectorAll('[data-setup]')) button.onclick = () => run(() => openSetupView(button.dataset.setup));
+byId('new-target').onclick = () => run(() => openTargetWizard());
+byId('edit-target').onclick = () => run(() => {
+    byId('target-actions').open = false;
+    return openTargetWizard(true);
+});
+byId('wizard-close').onclick = () => { if (!wizardPending) byId('target-wizard').close(); };
+byId('target-wizard').oncancel = event => { if (wizardPending) event.preventDefault(); };
+byId('wizard-back').onclick = () => { if (!wizardPending) showWizardStep(wizardStep - 1); };
+byId('target-reverse').onchange = () => { byId('wizard-reverse').hidden = !byId('target-reverse').checked; };
+byId('wizard-form').onsubmit = async event => {
+    event.preventDefault();
+    if (wizardPending) return;
+    wizardPending = true;
+    byId('stage-target').disabled = true;
+    byId('wizard-feedback').textContent = wizardStep < 3 ? 'Verifying setup…' : '';
+    try {
+        await advanceTargetWizard();
+    } catch (error) {
+        byId('wizard-feedback').textContent = error.message;
+    } finally {
+        wizardPending = false;
+        byId('stage-target').disabled = false;
+    }
 };
-byId('new-target').onclick = () => {
-    editableTarget = '';
-    for (const id of ['target-name','target-key','target-script','target-secrets']) byId(id).value = '';
-    byId('target-name').focus();
+byId('remove-target').onclick = () => run(() => {
+    byId('target-actions').open = false;
+    return removeTarget();
+});
+document.addEventListener('click', event => {
+    const actions = byId('target-actions');
+    if (actions.open && !actions.contains(event.target)) actions.open = false;
+});
+byId('target-actions').onkeydown = event => {
+    if (event.key !== 'Escape') return;
+    byId('target-actions').open = false;
+    byId('target-actions').querySelector('summary').focus();
 };
-byId('stage-target').onclick = () => run(stageTarget);
-byId('remove-target').onclick = () => run(removeTarget);
 byId('verify-companion').onclick = () => run(async () => {
+    byId('target-actions').open = false;
     const name = byId('tree-route').value;
     const saved = JSON.parse(savedConfiguration.Properties.Targets).find(target => target.Name === name);
     const draft = connectionTargets().find(target => target.Name === name);
@@ -273,9 +470,43 @@ byId('verify-companion').onclick = () => run(async () => {
     return message;
 });
 byId('selected-root').onchange = () => run(loadRootSelection);
-byId('stage-root').onclick = () => run(stageFolderPair);
-byId('remove-root').onclick = () => run(removeFolderPair);
-byId('connection-save').onclick = () => run(saveWebConfiguration);
+byId('variable-root').onchange = () => run(() => {
+    byId('selected-root').value = byId('variable-root').value;
+    return loadRootSelection();
+});
+byId('stage-root').onclick = () => run(async () => { await stageFolderPair();renderSetup(); });
+byId('remove-root').onclick = () => run(() => { const result = removeFolderPair();renderSetup();return result; });
+byId('connection-save').onclick = () => run(() => {
+    byId('review-changes').replaceChildren(...draftChanges().map(change => element('li', change)));
+    byId('review-feedback').textContent = '';
+    byId('connection-review').showModal();
+});
+byId('close-review').onclick = () => byId('connection-review').close();
+byId('apply-connection').onclick = async () => {
+    byId('apply-connection').disabled = true;
+    byId('review-feedback').textContent = 'Applying configuration…';
+    try {
+        const message = await saveWebConfiguration();
+        byId('connection-review').close();
+        byId('feedback').textContent = message;
+    } catch (error) {
+        byId('review-feedback').textContent = error.message;
+    } finally {
+        byId('apply-connection').disabled = false;
+    }
+};
+byId('discard-connection').onclick = () => run(async () => {
+    if (!confirm('Discard all staged configuration changes on this page?')) return;
+    config = await read('configuration').then(fresh => {
+        savedConfiguration = structuredClone(fresh.config);
+        revision = fresh.revision;
+        return fresh.config;
+    });
+    renderConfig([]);
+    await resetTargetOptions(byId('tree-route').value);
+    return 'Configuration draft discarded.';
+});
+for (const id of ['roots','targets','properties']) byId(id).addEventListener('change', renderDraft);
 byId('route-variable-filter').oninput = byId('route-selection-filter').onchange = () => {
     variablePage = 0;
     renderSelectionPage();

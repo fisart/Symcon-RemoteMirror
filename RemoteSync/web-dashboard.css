@@ -93,7 +93,26 @@ summary {cursor:pointer;font-weight:650}
 .badge.warn {background:var(--sand);color:var(--amber)}
 .badge.bad {background:var(--rose);color:var(--red)}
 .inventory,.manage,.settings {margin-top:14px}
-.manage > summary {font-size:16px}
+.setup-grid {display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,3fr);gap:18px}
+.setup-sidebar {border-inline-end:1px solid var(--line);padding-inline-end:14px}
+.setup-targets {display:grid;gap:6px;margin-top:11px}
+.setup-targets button {display:grid;justify-content:stretch;text-align:left;overflow-wrap:anywhere}
+.setup-targets button[aria-pressed=true],.setup-navigation button[aria-pressed=true] {background:var(--mint);border-color:#9abeac;color:var(--pine)}
+.setup-navigation {display:flex;gap:6px;flex-wrap:wrap;padding-top:11px}
+.target-actions {position:relative}
+.target-actions summary {padding:7px 11px;border:1px solid var(--line);border-radius:9px}
+.action-menu {position:absolute;right:0;top:calc(100% + 5px);z-index:4;min-width:190px;display:grid;gap:3px;padding:5px;border:1px solid var(--line);border-radius:9px;background:var(--paper);box-shadow:0 8px 22px #153c2b23}
+.action-menu button {justify-content:flex-start;text-align:left;border-color:transparent}
+.draft-bar {position:sticky;bottom:8px;z-index:3;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;padding:10px;border:1px solid #aacbbb;border-radius:10px;background:#f6fbf7}
+dialog {width:min(520px,calc(100% - 24px));max-height:calc(100% - 28px);padding:16px;border:1px solid var(--line);border-radius:12px;color:var(--ink);background:var(--paper);box-shadow:0 14px 45px #0d2c2466}
+dialog::backdrop {background:#10292375}
+.wizard-steps {display:flex;gap:6px;padding:0;list-style:none;margin:12px 0}
+.wizard-steps li {flex:1;font-size:12px;border-bottom:2px solid var(--line);color:var(--muted);padding-bottom:5px}
+.wizard-steps li[aria-current=step] {border-color:var(--green);color:var(--pine);font-weight:700}
+#target-wizard section label:not(.wizard-choice) {display:grid;gap:4px;margin:9px 0}
+#target-wizard label input,#target-wizard label select {justify-self:start}
+.wizard-choice {margin-top:12px}
+.wizard-footer {justify-content:flex-end;margin-top:10px}
 .editor-step {padding:14px 0;border-bottom:1px solid var(--line)}
 .editor-step h3 {margin-bottom:5px}
 .tree-panes {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
@@ -132,4 +151,6 @@ progress {width:100%;accent-color:var(--green);height:12px}
   .tabbar button {font-size:12px;padding-inline:5px}
   .timeline li {grid-template-columns:minmax(0,1fr) 70px}
   .timeline li p {grid-column:1 / -1}
+  .setup-grid {grid-template-columns:minmax(0,1fr)}
+  .setup-sidebar {border-inline-end:0;border-bottom:1px solid var(--line);padding:0 0 10px}
 }

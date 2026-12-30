@@ -107,7 +107,7 @@ function renderRouteDetails(route) {
     const panel = byId('route-detail');
     panel.replaceChildren(element('p', 'Selected route', 'eyebrow'));
     if (!route) {
-        panel.append(element('h2', 'Add a remote target'), treeButton('Manage targets', () => run(() => manageRoute(''))));
+        panel.append(element('h2', 'Set up a remote target'), treeButton('Open setup', () => run(() => manageRoute(''))));
         return;
     }
     const health = routeHealth(route);
@@ -122,7 +122,7 @@ function renderRouteDetails(route) {
         ['Last acknowledged delivery', formatTime(route.lastDelivery)],
         ['Last receiver check', checkLabel(route)]
     ]);
-    const manage = treeButton('Manage route', () => run(() => manageRoute(route.folder)));
+    const manage = treeButton('Open setup', () => run(() => manageRoute(route.folder)));
     manage.classList.add('primary');
     const delivery = treeButton('View delivery', async () => {
         byId('delivery-route').dataset.requested = route.folder;
