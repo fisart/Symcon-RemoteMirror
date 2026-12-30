@@ -235,7 +235,67 @@ trait RemoteSyncAdministration
             if ($action === 'connection-options') {
                 $id = $this->ReadPropertyInteger('LocalPasswordModuleID');
                 $keys = $id > 0 && function_exists('SEC_GetKeys') ? json_decode(SEC_GetKeys($id), true, 32, JSON_THROW_ON_ERROR) : [];
+                $keys = array_values(array_filter($keys ?? [], 'is_string'));
                 header('Content-Type: application/json');
+                $fingerprint = hash('sha256', json_encode([$id, $keys], JSON_THROW_ON_ERROR));
+                $cached = json_decode($this->GetBuffer('WizardMeshServers'), true);
+                $fresh = ($cached['fingerprint'] ?? '') === $fingerprint && ($cached['until'] ?? 0) > time();
+                if (($_GET['mesh'] ?? '') === '1') {
+                    $servers = $fresh ? $cached['servers'] : [];
+                    $lock = 'RS_WizardMesh_' . $this->InstanceID;
+                    if (!$fresh && $keys && function_exists('SECB_ExportMeshConfiguration') &&
+                        function_exists('SEC_GetSecret') && IPS_SemaphoreEnter($lock, 0)) {
+                        try {
+                            $backend = RemoteSyncSecrets::backend($id);
+                            $mesh = $backend ? json_decode(SECB_ExportMeshConfiguration($backend), true, 64, JSON_THROW_ON_ERROR) : [];
+                            if (($mesh['schema'] ?? '') === 'SECB.MeshConfigurationReport.v1') {
+                                $configuration = $mesh['configuration'];
+                                $authority = static function (string $url): string {
+                                    $parts = parse_url($url);
+                                    if (($parts['scheme'] ?? '') !== 'https' || empty($parts['host']) ||
+                                        isset($parts['user']) || isset($parts['pass'])) return '';
+                                    return strtolower($parts['host']) . ((int) ($parts['port'] ?? 443) === 443 ? '' : ':' . $parts['port']);
+                                };
+                                $hosts = [];
+                                $local = $authority($configuration['origin'] ?? '');
+                                foreach ([$configuration['origin'] ?? '', $configuration['backupOrigin'] ?? ''] as $url) {
+                                    if ($local && ($host = $authority($url))) $hosts[$host] = $local;
+                                }
+                                foreach ($configuration['peers'] ?? [] as $peer) {
+                                    if (empty($peer['active']) || !($name = $authority($peer['endpoint'] ?? ''))) continue;
+                                    foreach ($peer['routes'] ?? [] as $url) {
+                                        if (!is_string($url) || !($host = $authority($url))) continue;
+                                        $hosts[$host] = isset($hosts[$host]) && $hosts[$host] !== $name ? '' : $name;
+                                    }
+                                }
+                                $deadline = hrtime(true) + 5_000_000_000;
+                                foreach ($keys as $key) {
+                                    if (!$hosts || hrtime(true) >= $deadline) break;
+                                    try {
+                                        $connection = RemoteSyncConnectionV2::credentials(SEC_GetSecret($id, $key));
+                                        $host = $authority($connection['url']);
+                                        unset($connection);
+                                        if (!empty($hosts[$host])) {
+                                            $servers[$key] = ['name' => $hosts[$host], 'type' =>
+                                                str_ends_with($host, '.ipmagic.de') ? 'IPMagic' : 'Own domain'];
+                                        }
+                                    } catch (Throwable $e) {
+                                        // The vault also contains entries unrelated to Symcon.
+                                    }
+                                }
+                            }
+                            $this->SetBuffer('WizardMeshServers', json_encode([
+                                'fingerprint' => $fingerprint, 'until' => time() + ($servers ? 120 : 20), 'servers' => $servers
+                            ], JSON_THROW_ON_ERROR));
+                        } catch (Throwable $e) {
+                            // A mesh directory failure must not hide available Password Manager keys.
+                        } finally {
+                            IPS_SemaphoreLeave($lock);
+                        }
+                    }
+                    echo json_encode(['servers' => (object) $servers], JSON_THROW_ON_ERROR);
+                    return;
+                }
                 $configured = [];
                 $senders = IPS_GetInstanceListByModuleID(IPS_GetInstance($this->InstanceID)['ModuleInfo']['ModuleID']);
                 foreach ($senders as $sender) {
@@ -244,8 +304,9 @@ trait RemoteSyncAdministration
                         if (isset($target['RemoteKey'], $target['Name'])) $configured[$target['RemoteKey']][] = $target['Name'];
                     }
                 }
-                echo json_encode(['keys' => array_values(array_filter($keys ?? [], 'is_string')),
-                    'configured' => (object) $configured], JSON_THROW_ON_ERROR);
+                echo json_encode(['keys' => $keys, 'configured' => (object) $configured,
+                    'servers' => (object) ($fresh ? $cached['servers'] : []),
+                    'lookupMesh' => !$fresh && $keys && function_exists('SECB_ExportMeshConfiguration')], JSON_THROW_ON_ERROR);
                 return;
             }
             if ($action === 'root-selection') {

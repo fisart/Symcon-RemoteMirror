@@ -6,6 +6,7 @@ let setupView = 'status';
 let wizardStep = 1;
 let wizardServer;
 let wizardPending = false;
+let wizardOpening = 0;
 
 function connectionRoots() {
     return config ? JSON.parse(byId('roots').value).filter(pair => pair.TargetFolder === byId('tree-route').value) : [];
@@ -82,24 +83,42 @@ async function openTargetWizard(edit = false) {
     byId('target-key').replaceChildren(new Option('Choose a Password Manager key', ''));
     wizardServer = undefined;
     wizardPending = true;
+    const opening = ++wizardOpening;
+    byId('wizard-directory').textContent = '';
     byId('target-wizard').showModal();
     showWizardStep(1, 'Loading key names…');
     try {
         const result = await read('connection-options');
         const names = result.keys.slice().sort((a, b) => a.localeCompare(b, undefined, {sensitivity:'base'}));
-        const groups = ['Configured Symcon connections', 'Other Password Manager keys'].map(label => {
-            const group = document.createElement('optgroup');
-            group.label = label;
-            return group;
-        });
-        for (const name of names) {
-            const configured = Object.hasOwn(result.configured ?? {}, name) ? result.configured[name] : [];
-            const label = configured.length ? name + ' · ' + [...new Set(configured)].join(', ') : name;
-            groups[configured.length ? 0 : 1].append(new Option(label, name));
-        }
-        byId('target-key').append(...groups.filter(group => group.children.length));
-        byId('target-key').value = target?.RemoteKey ?? '';
+        const renderKeys = (servers, selected) => {
+            const groups = ['Symcon servers', 'Other Password Manager keys'].map(label => {
+                const group = document.createElement('optgroup');
+                group.label = label;
+                return group;
+            });
+            for (const name of names) {
+                const configured = Object.hasOwn(result.configured ?? {}, name) ? result.configured[name] : [];
+                const server = Object.hasOwn(servers, name) ? servers[name] : null;
+                const detail = server ? server.name + ' · ' + server.type : [...new Set(configured)].join(', ');
+                groups[server || configured.length ? 0 : 1].append(new Option(detail ? name + ' · ' + detail : name, name));
+            }
+            const picker = byId('target-key');
+            picker.replaceChildren(new Option('Choose a Password Manager key', ''), ...groups.filter(group => group.children.length));
+            picker.value = names.includes(selected) ? selected : '';
+        };
+        renderKeys(result.servers ?? {}, target?.RemoteKey);
         byId('wizard-feedback').textContent = names.length ? '' : 'Password Manager returned no keys.';
+        if (result.lookupMesh) {
+            byId('wizard-directory').textContent = 'Matching saved keys to the Password Manager mesh…';
+            read('connection-options', {mesh:1}).then(({servers}) => {
+                if (opening !== wizardOpening || !byId('target-wizard').open) return;
+                renderKeys(servers ?? {}, byId('target-key').value);
+            }).catch(() => {
+                // Keys remain selectable if the directory is unavailable.
+            }).finally(() => {
+                if (opening === wizardOpening) byId('wizard-directory').textContent = '';
+            });
+        }
     } catch (error) {
         byId('wizard-feedback').textContent = error.message;
     } finally {
