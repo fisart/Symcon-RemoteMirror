@@ -14,6 +14,8 @@ const {chromium} = require(process.argv[2] || 'playwright');
             let config = {Properties:{SyncEnabled:true,LocalServerKey:'site',Roots:JSON.stringify([{TargetFolder:'Fixture',LocalRootID:10001,RemoteRootID:10001}]),Targets:JSON.stringify([{Name:'Fixture',RemoteKey:'fixture',RemoteScriptRootID:10002,RemoteSecretsID:10003}])},Attributes:{SyncListCache:JSON.stringify([row])}};
             let revision = 1;
             const gets = [];
+            let finishMesh;
+            const meshReady = new Promise(resolve => {finishMesh = resolve;});
             await page.route('**/*', async route => {
                 const request = route.request(), url = new URL(request.url());
                 if(url.hostname!=='remote.test') return route.abort();
@@ -30,12 +32,21 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 }
                 const action = url.searchParams.get('action');
                 if (action) gets.push(action);
-                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.18.0',capture:config.Properties.SyncEnabled,
+                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.18.1',capture:config.Properties.SyncEnabled,
                     csrf:'fixture',portal:'/hook/alarm_portal_10',connections:[{folder:'Fixture',receiver:45678,type:'Own domain',
                         endpoint:'https://example.test/api/',roots:1,activeSelections:1,lastDelivery:1798588800,lastReceiverCheck:{at:1798588860,status:'reachable'}}],idleCheckInterval:60,
                     sender:{name:'Test sender',instance:'Fixture',id:321}}});
                 if (action === 'configuration') return route.fulfill({json:{config,revision:String(revision)}});
-                if (action === 'connection-options') return route.fulfill({json:{keys:['fixture','other-key'],configured:{fixture:['Fixture']}}});
+                if (action === 'connection-options' && url.searchParams.has('mesh')) {
+                    await meshReady;
+                    return route.fulfill({json:{servers:{
+                        Heartbeat:{name:'heartbeat.test:46901',type:'IPMagic'},
+                        Hermitage:{name:'hermitage.test:46900',type:'IPMagic'}
+                    }}});
+                }
+                if (action === 'connection-options') return route.fulfill({json:{
+                    keys:['fixture','other-key','Heartbeat','Hermitage'],configured:{fixture:['Fixture']},lookupMesh:true
+                }});
                 if (action === 'root-selection') return route.fulfill({json:{variables:[{id:20001,name:'Hall sensor'}]}});
                 if (action === 'delivery') return route.fulfill({json:{delivery:{lanes:[{folder:'Fixture',lane:1,normalPending:0,historyPending:2,historyBytes:812}],retry:{}},traffic:{}}});
                 if (action === 'diagnostics') return route.fulfill({json:{debug:'2026-12-30T12:00:00+00:00 [1] Fixture warning\n2026-12-30T12:01:00+00:00 [0] Fixture delivery',levels:{warning:1,info:0,error:2}}});
@@ -57,7 +68,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 return route.fulfill({contentType:'text/html',body:html.replace('__TREE_SCRIPT__',()=>script).replace('__DASHBOARD_STYLE__',()=>css)});
             });
             await page.goto('https://remote.test/hook/remote_sync_321');
-            await page.getByText('Version 1.18.0 · Capture enabled').waitFor();checks++;
+            await page.getByText('Version 1.18.1 · Capture enabled').waitFor();checks++;
             assert.deepEqual(gets,['summary']);checks++;
             assert.equal(await page.getByRole('link',{name:'Main Portal'}).getAttribute('href'),'/hook/alarm_portal_10');checks++;
             assert.ok((await page.locator('.inventory thead').innerText()).includes('Last acknowledged delivery'));checks++;
@@ -71,11 +82,18 @@ const {chromium} = require(process.argv[2] || 'playwright');
             await page.getByRole('button',{name:'Open setup',exact:true}).click();
             await page.getByRole('button',{name:'Add target',exact:true}).click();
             await page.locator('#target-key option[value=fixture]').waitFor({state:'attached'});
-            assert.deepEqual(gets,['summary','configuration','connection-options']);checks++;
+            assert.deepEqual(gets.slice(0,3),['summary','configuration','connection-options']);checks++;
             await page.getByRole('button',{name:'Continue',exact:true}).click();
             await page.getByText('Enter a target name.').waitFor();checks++;
             await page.getByLabel('Target name',{exact:true}).fill('Wizard target');
             await page.getByLabel('Symcon server or saved key').selectOption('fixture');
+            await page.getByText('Matching saved keys to the Password Manager mesh…').waitFor();
+            finishMesh();
+            await page.locator('#target-key optgroup[label="Symcon servers"] option[value="Heartbeat"]').waitFor({state:'attached'});checks++;
+            assert.equal(await page.locator('#target-key optgroup[label="Symcon servers"] option[value="Hermitage"]').count(),1);checks++;
+            assert.equal(await page.locator('#target-key optgroup[label="Other Password Manager keys"] option[value="other-key"]').count(),1);checks++;
+            assert.equal(await page.locator('#target-key').inputValue(),'fixture');checks++;
+            assert.equal(gets.some(action=>action.startsWith('discover:')),false);checks++;
             await page.getByRole('button',{name:'Continue',exact:true}).click();
             await page.getByText('Verified receiver folder: Receivers (#10002).').waitFor();checks++;
             await page.getByLabel('Configure Password Manager for reverse actions').check();
@@ -115,7 +133,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
             assert.equal(await page.locator('#events li').count(),1);checks++;
             await page.getByRole('button',{name:'Administration',exact:true}).click();
             await page.getByRole('button',{name:'Pause capture'}).click();
-            await page.getByText('Version 1.18.0 · Capture paused').waitFor();checks++;
+            await page.getByText('Version 1.18.1 · Capture paused').waitFor();checks++;
             await page.getByRole('button',{name:'Connections',exact:true}).click();
             await page.getByRole('button',{name:'Review changes'}).click();
             await page.getByRole('button',{name:'Apply changes'}).click();
