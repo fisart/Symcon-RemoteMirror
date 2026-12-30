@@ -22,6 +22,15 @@ obj(20003, 2, 10003, 'Outside scope');
 $tree = json_decode($receiver->InspectRoute($source, 'tree', 0, 0, 20002), true);
 check(array_column($tree['nodes'], 'id') === [10002, 20002], 'Exact receiver lookup includes its permitted ancestor.');
 check(json_decode($receiver->InspectRoute($source, 'tree', 0, 0, 20003), true)['nodes'] === [], 'Receiver excludes other roots.');
+obj(14578, 0, 0, 'mirror');
+$outside = invoke($sender, 'administrationTree', ['folder'=>'Berlin','side'=>'local','id'=>'14578']);
+check($outside['nodes'] === [], 'The mapped tree remains limited to assigned roots.');
+$picker = invoke($sender, 'administrationTree', ['folder'=>'Berlin','side'=>'local','id'=>'14578','scope'=>'picker']);
+check(($picker['nodes'][0]['id'] ?? 0) === 14578, 'The source picker resolves a top-level unmapped folder by ID.');
+$search = invoke($sender, 'administrationTree', ['folder'=>'Berlin','side'=>'local','scope'=>'picker','query'=>'mirror']);
+check(($search['paths'][0][0]['id'] ?? 0) === 14578, 'The source picker can also find the unmapped folder by name.');
+$receiverPicker = json_decode($receiver->InspectRoute($source, 'picker', 0, 0, 14578), true);
+check(($receiverPicker['nodes'][0]['id'] ?? 0) === 14578, 'The receiver picker exposes an unmapped folder through an explicit request.');
 throws(fn() => $receiver->InspectRoute(str_repeat('a', 32), 'health', 0, 0, 0), 'Receiver rejects the wrong sender identity.');
 throws(fn() => $receiver->ValidateMappingPaths($source, json_encode([['root'=>10002,'id'=>20001,'path'=>['Remote example']]])), 'Destination path occupied by an unrelated variable is rejected.');
 

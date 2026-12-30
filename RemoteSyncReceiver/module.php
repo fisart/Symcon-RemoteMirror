@@ -87,7 +87,7 @@ class RemoteSyncReceiver extends IPSModule
     }
 
     /** Exposes bounded metadata for the already configured sender over authenticated JSON-RPC. */
-    public function InspectRoute(string $Source, string $Operation, int $ParentID, int $AfterID, int $ObjectID): string
+    public function InspectRoute(string $Source, string $Operation, int $ParentID, int $AfterID, int $ObjectID, string $Query = ''): string
     {
         $binding = $this->binding();
         if (($binding['source'] ?? '') !== $Source || $Source === '' ||
@@ -97,10 +97,14 @@ class RemoteSyncReceiver extends IPSModule
         if ($Operation === 'health') {
             return json_encode(['version' => 1, 'receiver' => $this->InstanceID], JSON_THROW_ON_ERROR);
         }
-        if ($Operation !== 'tree' || min($ParentID, $AfterID, $ObjectID) < 0) {
+        if ($Operation === 'search' && $AfterID >= 0) {
+            return json_encode(RemoteSyncObjectTree::search($Query, $AfterID), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+        }
+        if (!in_array($Operation, ['tree', 'picker'], true) || min($ParentID, $AfterID, $ObjectID) < 0) {
             throw new RuntimeException('Unsupported receiver inspection request.');
         }
-        return json_encode(RemoteSyncObjectTree::read(array_values($binding['maps']), $ParentID, $AfterID, $ObjectID),
+        $picker = $Operation === 'picker';
+        return json_encode(RemoteSyncObjectTree::read($picker ? [] : array_values($binding['maps']), $ParentID, $AfterID, $ObjectID, $picker),
             JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
@@ -118,8 +122,9 @@ class RemoteSyncReceiver extends IPSModule
         $childrenByName = [];
         foreach ($mappings as $mapping) {
             $root = $mapping['root'];
-            $scope = RemoteSyncObjectTree::read(array_values($binding['maps']), 0, 0, $root)['nodes'];
-            if (!$scope || !in_array(end($scope)['type'], [0, 1], true)) throw new RuntimeException('Destination folder is outside this route.');
+            if (!is_int($root) || !IPS_ObjectExists($root) || !in_array(IPS_GetObject($root)['ObjectType'], [0, 1], true)) {
+                throw new RuntimeException('Destination folder no longer exists or has the wrong type.');
+            }
             $parent = $root;
             foreach ($mapping['path'] as $index => $name) {
                 if (!isset($childrenByName[$parent])) {

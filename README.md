@@ -1,8 +1,10 @@
-# RemoteSync 1.15.1
+# RemoteSync 1.16.0
 
 RemoteSync mirrors IP-Symcon variables between installations. The same library contains the existing sender and the new RemoteSync Receiver companion. Upgrade the existing library on each participating installation. RemoteSync then creates and configures its receiver from the saved target, root and Secrets references.
 
 For a GitHub-based upgrade, select `main` for the existing RemoteSync library in Symcon Module Control. Keep the existing sender instance and its saved configuration. Apply the same library version to destinations during the same maintenance window.
+
+Version 1.16.0 brings the console’s target setup, root assignment and variable controls to **Connections → Manage targets, folders and selections**. The source and destination pickers can locate existing folders before they are mapped. See [setup and verification](docs/connection-controls-1.16.0.md).
 
 Version 1.15.1 forwards the protected page request context to the native Secrets backend during session validation. This prevents repeated passkey prompts when Symcon does not pass HTTP globals across instances. Native Portal sign-in requires a Secrets backend with the context-aware session API.
 

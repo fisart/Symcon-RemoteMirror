@@ -5,6 +5,25 @@ require_once __DIR__ . '/../libs/ObjectTree.php';
 
 trait RemoteSyncRouteInspection
 {
+    private function connectionVariables(int $root): array
+    {
+        $branches = [$root];
+        $variables = [];
+        $visited = 0;
+        while ($branches) {
+            foreach (IPS_GetChildrenIDs(array_pop($branches)) as $id) {
+                if (++$visited > 15000 || count($variables) >= 10000) {
+                    throw new RuntimeException('Choose a smaller source root for this selection list.');
+                }
+                if (!IPS_ObjectExists($id)) continue;
+                $object = IPS_GetObject($id);
+                if ($object['ObjectType'] === 2) $variables[] = ['id' => $id, 'name' => substr($object['ObjectName'], 0, 256)];
+                if ($object['HasChildren']) $branches[] = $id;
+            }
+        }
+        return $variables;
+    }
+
     private function inspectionRoute(array $target): string
     {
         return hash('sha256', json_encode([
@@ -37,7 +56,7 @@ trait RemoteSyncRouteInspection
         return hash('sha256', json_encode($peer, JSON_THROW_ON_ERROR));
     }
 
-    private function inspectPeer(array $target, array $peer, string $operation, int $parent = 0, int $after = 0, int $object = 0, array $paths = []): array
+    private function inspectPeer(array $target, array $peer, string $operation, int $parent = 0, int $after = 0, int $object = 0, array $paths = [], string $query = ''): array
     {
         $lock = 'RS_Inspect_' . $this->InstanceID;
         if (!IPS_SemaphoreEnter($lock, 0)) throw new RuntimeException('A receiver metadata request is already running.', 409);
@@ -51,7 +70,7 @@ trait RemoteSyncRouteInspection
             }
             $client = new RemoteSync_RPCClient($credentials, 2, null);
             if ($operation === 'validate') return $client->validateMappingPaths($peer['receiver'], $this->ReadAttributeString('SourceIdentity'), $paths);
-            return $client->inspect($peer['receiver'], $this->ReadAttributeString('SourceIdentity'), $operation, $parent, $after, $object);
+            return $client->inspect($peer['receiver'], $this->ReadAttributeString('SourceIdentity'), $operation, $parent, $after, $object, $query);
         } finally {
             IPS_SemaphoreLeave($lock);
         }
@@ -66,7 +85,7 @@ trait RemoteSyncRouteInspection
         $moves = [];
         foreach (json_decode($next['Properties']['Roots'], true, 32, JSON_THROW_ON_ERROR) as $root) {
             $previous = $old[$root['TargetFolder']][$root['LocalRootID']] ?? null;
-            if ($previous !== null && $previous !== $root['RemoteRootID']) {
+            if ($previous !== $root['RemoteRootID']) {
                 $moves[$root['TargetFolder']][$root['LocalRootID']] = $root['RemoteRootID'];
             }
         }
@@ -103,8 +122,8 @@ trait RemoteSyncRouteInspection
             }
             $peer = $target ? $this->inspectionPeer($target) : null;
             if (!$peer) throw new RuntimeException('Verify the configured receiver before saving new destination paths.');
-            if (count($paths) > 200) throw new RuntimeException('Save fewer destination paths at once.');
-            $this->inspectPeer($target, $peer, 'validate', paths: $paths);
+            if (count($paths) > 1000) throw new RuntimeException('Save destination paths in smaller groups.');
+            foreach (array_chunk($paths, 100) as $batch) $this->inspectPeer($target, $peer, 'validate', paths: $batch);
         }
     }
 
@@ -122,18 +141,26 @@ trait RemoteSyncRouteInspection
             $integers[] = (int) $value;
         }
         [$parent, $after, $object] = $integers;
+        $picker = ($query['scope'] ?? null) === 'picker';
+        $name = $query['query'] ?? '';
+        if (!is_string($name) || strlen($name) > 128) throw new RuntimeException('Invalid object name search.');
         $roots = array_filter(json_decode($this->ReadPropertyString('Roots'), true, 32, JSON_THROW_ON_ERROR),
             static fn(array $root): bool => $root['TargetFolder'] === $folder);
-        if ($side === 'local') return RemoteSyncObjectTree::read(array_column($roots, 'LocalRootID'), $parent, $after, $object);
+        if ($side === 'local') {
+            return $name !== '' ? RemoteSyncObjectTree::search($name, $after) :
+                RemoteSyncObjectTree::read($picker ? [] : array_column($roots, 'LocalRootID'), $parent, $after, $object, $picker);
+        }
         $peer = $this->inspectionPeer($target);
         if (!$peer) return ['nodes' => [], 'next' => null, 'unavailable' => 'Live tree unavailable. Use the configured destination IDs.'];
         $key = 'RS_Tree_' . hash('sha256', $folder);
-        $request = [$this->inspectionKey($peer), $parent, $after, $object];
+        $operation = $name !== '' ? 'search' : ($picker ? 'picker' : 'tree');
+        $request = [$this->inspectionKey($peer), $operation, $parent, $after, $object, $name];
         $cached = json_decode($this->GetBuffer($key), true);
         if (($cached['request'] ?? null) === $request && time() - $cached['at'] < 30) return $cached['result'];
         try {
-            $result = $this->inspectPeer($target, $peer, 'tree', $parent, $after, $object);
-            if (!is_array($result['nodes'] ?? null) || count($result['nodes']) > 100) throw new RuntimeException('Invalid receiver tree.');
+            $result = $this->inspectPeer($target, $peer, $operation, $parent, $after, $object, query: $name);
+            $items = $result[$name === '' ? 'nodes' : 'paths'] ?? null;
+            if (!is_array($items) || count($items) > 100) throw new RuntimeException('Invalid receiver tree.');
             $this->SetBuffer($key, json_encode(['request' => $request, 'at' => time(), 'result' => $result], JSON_THROW_ON_ERROR));
             return $result;
         } catch (Throwable $failure) {

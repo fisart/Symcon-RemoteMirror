@@ -26,6 +26,7 @@ function IPS_LogMessage($sender,$message){$GLOBALS['logs'][]=$message;}function 
 function IPS_GetInstanceListByModuleID($id){return array_keys(array_filter($GLOBALS['moduleIDs']??[],static fn($module,$object)=>$module===$id && IPS_ObjectExists($object),ARRAY_FILTER_USE_BOTH));}function IPS_HasChanges($id){return $GLOBALS['pendingChanges'][$id]??false;}
 function IPS_GetConfiguration($id){return json_encode($GLOBALS['modules'][$id]->properties,JSON_THROW_ON_ERROR);}function IPS_SetProperty($id,$key,$value){$GLOBALS['modules'][$id]->properties[$key]=$value;}
 function IPS_GetProperty($id,$key){return $GLOBALS['modules'][$id]->properties[$key];}function IPS_ApplyChanges($id){$GLOBALS['modules'][$id]->ApplyChanges();}
+function IPS_GetObjectList(){return array_keys($GLOBALS['objects']);}
 function IPS_GetInstance($id){return ['ModuleInfo'=>['ModuleID'=>$GLOBALS['moduleIDs'][$id]??'{C6D3D6A3-0442-4217-9150-70588661C02D}']];}
 function IPS_GetParent($id){return IPS_GetObject($id)['ParentID'];}function IPS_GetVariable($id){return IPS_GetObject($id);}function IPS_GetName($id){return IPS_GetObject($id)['ObjectName'];}
 function IPS_GetObject($id){if(!isset($GLOBALS['objects'][$id]))throw new RuntimeException('Object missing.');return $GLOBALS['objects'][$id];}

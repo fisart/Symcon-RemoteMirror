@@ -155,6 +155,21 @@ trait RemoteSyncAdministration
                 echo json_encode($this->administrationTree($_GET), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
                 return;
             }
+            if ($action === 'connection-options') {
+                $id = $this->ReadPropertyInteger('LocalPasswordModuleID');
+                $keys = $id > 0 && function_exists('SEC_GetKeys') ? json_decode(SEC_GetKeys($id), true, 32, JSON_THROW_ON_ERROR) : [];
+                header('Content-Type: application/json');
+                echo json_encode(['keys' => array_values(array_filter($keys ?? [], 'is_string'))], JSON_THROW_ON_ERROR);
+                return;
+            }
+            if ($action === 'root-selection') {
+                $id = filter_var($_GET['root'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+                if (!$id || !IPS_ObjectExists($id)) throw new RuntimeException('Choose an existing local root.');
+                $variables = $this->connectionVariables($id);
+                header('Content-Type: application/json');
+                echo json_encode(['variables' => $variables], JSON_THROW_ON_ERROR);
+                return;
+            }
             if ($action === 'configuration' || $action === 'delivery' || $action === 'diagnostics') {
                 if ($action === 'configuration') {
                     $export = $this->ExportConfig();
@@ -181,7 +196,8 @@ trait RemoteSyncAdministration
             }
             if($action!=='')throw new RuntimeException('Unknown page action.');
             $nonce=bin2hex(random_bytes(16));header("Content-Security-Policy: default-src 'none'; script-src 'nonce-$nonce'; style-src 'nonce-$nonce'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");header('Content-Type: text/html; charset=utf-8');
-            $page = str_replace('__TREE_SCRIPT__', file_get_contents(__DIR__ . '/web-tree.js'), file_get_contents(__DIR__ . '/web.html'));
+            $script = file_get_contents(__DIR__ . '/web-tree.js') . "\n" . file_get_contents(__DIR__ . '/web-connections.js');
+            $page = str_replace('__TREE_SCRIPT__', $script, file_get_contents(__DIR__ . '/web.html'));
             echo str_replace('__NONCE__', $nonce, $page);
         }catch(Throwable $e){http_response_code(400);header('Content-Type: application/json');echo json_encode(['ok'=>false,'error'=>$e instanceof JsonException?'Invalid JSON.':$e->getMessage()],JSON_INVALID_UTF8_SUBSTITUTE);}
     }
