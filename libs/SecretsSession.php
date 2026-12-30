@@ -31,7 +31,7 @@ final class RemoteSyncSecrets
             if ($id<=0||!IPS_InstanceExists($id)||IPS_HasChanges($id)) return false;
             $backend=self::backend($id);
             if ($backend) {
-                if (!function_exists('SECB_IsNativePortalAuthenticated')||!function_exists('SECB_GetNativePortalLoginURL')) return false;
+                if (!function_exists('SECB_IsNativePortalAuthenticatedWithContext')||!function_exists('SECB_GetNativePortalLoginURL')) return false;
                 $origin=self::origin(IPS_GetProperty($backend,'AdminOrigin'));$front=IPS_GetProperty($backend,'FrontendInstanceID');
                 return $origin!==''&&is_int($front)&&$front>0&&IPS_InstanceExists($front)&&!IPS_HasChanges($front)
                     &&strtoupper(IPS_GetInstance($front)['ModuleInfo']['ModuleID']??'')===self::FRONTEND
@@ -60,6 +60,14 @@ final class RemoteSyncSecrets
     public static function authenticated(int $vault): bool
     {
         $backend=self::backend($vault);
-        return ($backend?SECB_IsNativePortalAuthenticated($backend):SEC_IsPortalAuthenticated($vault))===true;
+        if (!$backend) return SEC_IsPortalAuthenticated($vault) === true;
+        if (!function_exists('SECB_IsNativePortalAuthenticatedWithContext')) return false;
+        $context = array_intersect_key($_SERVER, array_flip([
+            'HTTP_HOST', 'HTTP_COOKIE', 'REMOTE_ADDR', 'HTTPS', 'REQUEST_SCHEME',
+            'HTTP_X_FORWARDED_HOST', 'HTTP_X_FORWARDED_PROTO', 'HTTP_FORWARDED'
+        ]));
+        $json = json_encode($context, JSON_THROW_ON_ERROR);
+        if (strlen($json) > 32768) return false;
+        return SECB_IsNativePortalAuthenticatedWithContext($backend, $json) === true;
     }
 }

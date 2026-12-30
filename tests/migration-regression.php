@@ -311,7 +311,14 @@ require __DIR__ . '/bootstrap.php';
 
     // Native portal session through a migrated vault and through the backend directly.
     function SEC_GetReplacementInfo($id) { return '{"engine":"native-only","ready":true,"backend":43}'; }
-    function SECB_IsNativePortalAuthenticated($id) { return $id===43 && $GLOBALS['signedIn']; }
+    function SECB_IsNativePortalAuthenticated($id) { return false; } // HTTP globals are lost across this instance boundary.
+    function SECB_IsNativePortalAuthenticatedWithContext($id,$json) {
+        $context = json_decode($json,true,16,JSON_THROW_ON_ERROR);
+        $GLOBALS['checkedNativeContext'] = $context;
+        return $id === 43 && ($context['HTTP_HOST'] ?? '') === 'fixture.invalid' &&
+            ($context['HTTP_COOKIE'] ?? '') === '__Host-SECBP_43='.str_repeat('P',43) &&
+            $GLOBALS['signedIn'];
+    }
     function SECB_GetNativePortalLoginURL($id,$return,$context) { return '/fixture-login'; }
     $m->properties['WebEnabled']=true;
     foreach ([43=>RemoteSyncSecrets::BACKEND,44=>RemoteSyncSecrets::FRONTEND] as $id=>$guid) {
@@ -321,10 +328,14 @@ require __DIR__ . '/bootstrap.php';
     }
     $portal=str_repeat('P',43);$editor=str_repeat('E',43);
     $_SERVER['HTTP_COOKIE']='__Host-SECBP_43='.$portal;
+    $_SERVER['HTTP_AUTHORIZATION']='fixture-authorization-header';
     $_SERVER['REQUEST_METHOD']='GET';$_GET=['action'=>'status'];$GLOBALS['signedIn']=true;
     http_response_code(200);
     ob_start();$m->ProcessHookData();$native=json_decode(ob_get_clean(),true);
     check(http_response_code()===200 && !empty($native['ok']) && !empty($native['csrf']),'Native portal session loads administration status.');
+    check(!isset($GLOBALS['checkedNativeContext']['HTTP_AUTHORIZATION'])
+        && $GLOBALS['checkedNativeContext']['HTTP_COOKIE'] === '__Host-SECBP_43='.$portal,
+        'Only the allowed browser context reaches the native session check.');
     invoke($m,'verifyWebMutation',42,['csrf'=>$native['csrf']]);
     $_SERVER['HTTP_COOKIE']='__Host-SECB_43='.$editor.'; __Host-SECBP_43='.$portal;
     check(invoke($m,'sessionFingerprint',43)===$portal,'Portal session takes priority over editor session.');
