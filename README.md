@@ -1,10 +1,10 @@
-# RemoteSync 1.17.0
+# RemoteSync 1.18.0
 
 RemoteSync mirrors IP-Symcon variables between installations. The same library contains the existing sender and the new RemoteSync Receiver companion. Upgrade the existing library on each participating installation. RemoteSync then creates and configures its receiver from the saved target, root and Secrets references.
 
 For a GitHub-based upgrade, select `main` for the existing RemoteSync library in Symcon Module Control. Keep the existing sender instance and its saved configuration. Apply the same library version to destinations during the same maintenance window.
 
-Version 1.17.0 applies the dashboard design to the live administration page. Connections includes the route map, matrix, health evidence and the full mapping editor. The separate Mappings tab has been removed. Delivery, Diagnostics and Administration show live sender data and controls.
+Version 1.18.0 puts target setup under Connections with separate Status, Folder pairs and Variables views. Add target and Edit target use a wizard that lists Password Manager key names, verifies the selected Symcon server over HTTPS, and suggests receiver and Secrets IDs only where it can verify them. Target edits are staged for review. Applying a draft still requires paused capture and drained delivery. Verify saved companion remains a separate action after applying a target.
 
 Version 1.16.1 restores the existing receiver RPC signature for tree browsing and idle checks. Name search uses a separate receiver operation.
 

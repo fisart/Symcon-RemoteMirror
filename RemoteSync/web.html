@@ -28,14 +28,20 @@
   <article class="panel inventory"><div class="panel-head"><h2>Route inventory</h2><label class="inline-field">Show <select id="route-filter"><option value="all">All routes</option><option value="mapped">Mapped</option><option value="unmapped">Unmapped</option></select></label></div>
     <div class="scroll"><table><thead><tr><th>Route</th><th>HTTPS connection</th><th>Root pairs</th><th>Last acknowledged delivery</th><th>Last receiver check</th></tr></thead><tbody id="routes"></tbody></table></div>
   </article>
-  <details class="panel manage" id="manage-connections"><summary>Manage targets, folders and selections</summary>
-  <div id="connection-controls"><h2>Manage connections</h2>
-<div class="editor-step"><h3>1 · Remote targets and connection setup</h3>
-<label>Route <select id="tree-route"></select></label>
-<div><label>Folder name <input id="target-name"></label><label>Remote server key <input id="target-key" list="target-keys"></label><datalist id="target-keys"></datalist>
-<label>Remote script root ID <input id="target-script" type="number" min="10000" max="99999"></label><label>Remote Secrets ID <input id="target-secrets" type="number" min="10000" max="99999"></label></div>
-<div><button id="new-target">Add target</button> <button id="stage-target">Stage target</button> <button id="remove-target">Remove unused target</button> <button id="verify-companion">Verify saved companion</button></div>
-</div><div class="editor-step"><h3>2 · Pair source and destination folders</h3>
+  <section class="panel manage" id="manage-connections" aria-labelledby="setup-title" hidden>
+  <div class="setup-grid"><aside class="setup-sidebar"><div class="panel-head"><h2 id="setup-title">Targets</h2><button id="new-target" class="primary">Add target</button></div>
+    <div id="setup-targets" class="setup-targets"></div><select id="tree-route" aria-label="Selected target" hidden></select>
+  </aside><div id="connection-controls">
+    <div class="panel-head"><h2 id="setup-route">Target setup</h2>
+      <details id="target-actions" class="target-actions"><summary>Target actions</summary><div class="action-menu">
+        <button id="edit-target">Edit target</button><button id="verify-companion">Verify saved companion</button><button id="remove-target">Remove unused target</button>
+      </div></details>
+    </div>
+    <div class="setup-navigation" aria-label="Selected target setup">
+      <button data-setup="status" aria-pressed="true">Status</button><button data-setup="folders" aria-pressed="false">Folder pairs</button><button data-setup="variables" aria-pressed="false">Variables</button>
+    </div>
+    <section class="editor-step" id="setup-status"></section>
+<section class="editor-step" id="setup-folders" hidden><h3>Source and destination folders</h3>
 <label>Saved source root <select id="selected-root"></select></label>
 <label>Source ID <input id="draft-source" type="number" min="1"></label><label>Destination ID <input id="draft-destination" type="number" min="1"></label>
 <button id="stage-root">Stage folder pair</button> <button id="remove-root">Remove folder pair</button>
@@ -43,17 +49,48 @@
 <div class="tree" id="local-tree"><h3>Local object tree</h3><label>Object ID or name <input type="search"></label><button data-find="local">Find</button><button id="browse-local">Browse installation</button><p role="status"></p><ul></ul></div>
 <div class="tree" id="remote-tree"><h3>Remote destination</h3><label>Object ID or name <input type="search"></label><button data-find="remote">Find</button><button id="browse-remote">Browse remote folders</button><p role="status"></p><ul></ul></div>
 </div><p id="mapping-preview"></p><button id="stage-mapping" disabled>Stage selected variables</button>
-</div><div class="editor-step"><h3>3 · Individual selections per target</h3>
-<p>Choose a saved or staged source root to edit Sync, Full History, Immediate, Reverse Action and Delete Remote.</p>
+</section><section class="editor-step" id="setup-variables" hidden><h3>Variable selections</h3>
+<label>Source folder <select id="variable-root"></select></label>
 <label>Filter variables by ID or name <input id="route-variable-filter" type="search"></label>
 <label>Selection filter <select id="route-selection-filter"><option value="">All</option><option value="Active">Sync</option><option value="FullHistory">Full History</option><option value="Immediate">Immediate</option><option value="Action">Reverse Action</option><option value="Delete">Delete Remote</option></select></label>
 <div id="route-batch"></div>
 <p id="route-variables-status" role="status"></p>
 <div class="scroll"><table><thead><tr><th>ID and variable name</th><th>Sync</th><th>Full History</th><th>Immediate</th><th>Reverse Action</th><th>Delete Remote</th></tr></thead><tbody id="route-variables"></tbody></table></div>
-<button id="route-prev">Previous page</button> <button id="route-next">Next page</button> <button id="connection-save" class="primary">Save all staged changes</button>
-<p class="hint">Drain delivery and pause capture before saving. Remote deletions remain pending until synchronization runs.</p></div></div>
+<button id="route-prev">Previous page</button> <button id="route-next">Next page</button>
+</section></div></div>
+  <div id="connection-draft" class="draft-bar" hidden><strong>Unsaved configuration changes</strong><div class="actions"><button id="discard-connection">Discard draft</button><button id="connection-save" class="primary">Review changes</button></div></div>
   <details class="advanced"><summary>Advanced route configuration</summary><label for="targets">Targets JSON</label><textarea id="targets"></textarea><label for="roots">Root mappings JSON</label><textarea id="roots"></textarea></details>
-  </details>
+  </section>
+  <dialog id="target-wizard" aria-labelledby="wizard-title">
+    <form id="wizard-form">
+      <div class="panel-head"><h2 id="wizard-title">Add target</h2><button type="button" id="wizard-close" aria-label="Close wizard">Close</button></div>
+      <ol class="wizard-steps"><li>Name and server</li><li>Receiver setup</li><li>Review</li></ol>
+      <section id="wizard-step-1">
+        <label>Target name <input id="target-name" maxlength="120" autocomplete="off"></label>
+        <label>Symcon server or saved key <select id="target-key"></select></label>
+        <p class="hint">Choose a connection from Password Manager. The sender verifies the selected server when you continue.</p>
+      </section>
+      <section id="wizard-step-2" hidden>
+        <p id="wizard-server" class="route-type"></p>
+        <label>Receiver folder ID <input id="target-script" type="number" min="10000" max="99999"></label>
+        <p id="wizard-folder-hint" class="hint"></p>
+        <label class="wizard-choice"><input id="target-reverse" type="checkbox"> Configure Password Manager for reverse actions</label>
+        <div id="wizard-reverse" hidden>
+          <label>Remote Secrets ID <input id="target-secrets" type="number" min="10000" max="99999"></label>
+          <p class="hint">Use the destination’s compatible Secrets Manager instance. Enable individual reverse actions under Variables.</p>
+        </div>
+      </section>
+      <section id="wizard-step-3" hidden><dl id="wizard-summary" class="metrics"></dl><p class="hint">Save to the draft and review before applying. Use Target actions to verify or install the saved companion.</p></section>
+      <p id="wizard-feedback" class="feedback" role="status"></p>
+      <div class="actions wizard-footer"><button type="button" id="wizard-back">Back</button><button id="stage-target" class="primary" type="submit">Continue</button></div>
+    </form>
+  </dialog>
+  <dialog id="connection-review" aria-labelledby="review-title">
+    <h2 id="review-title">Review configuration changes</h2><ul id="review-changes"></ul>
+    <p class="hint">Drain delivery and pause capture before applying. Staged remote deletions take effect when synchronization runs.</p>
+    <p id="review-feedback" role="status"></p>
+    <div class="actions wizard-footer"><button id="close-review">Back to setup</button><button id="apply-connection" class="primary">Apply changes</button></div>
+  </dialog>
 </section>
 <section id="delivery" hidden>
   <div class="page-title"><h1>Delivery</h1><p>View ordinary and Full History queues, retries and actual sender traffic.</p></div>
@@ -130,7 +167,10 @@ async function refresh(){
         link.textContent = title;
         byId('nav').append(link);
     }
-    if (currentTab === 'connections') renderConnections();
+    if (currentTab === 'connections') {
+        renderConnections();
+        if (config && !byId('manage-connections').hidden) renderSetup();
+    }
     if (currentTab === 'delivery') {
         deliverySnapshot = await read('delivery');
         renderDelivery();
@@ -169,12 +209,12 @@ async function saveWebConfiguration() {
     treeCache.clear();
     await loadConfiguration();
     await refresh();
-    if (byId('connection-controls').offsetWidth) await resetTargetOptions(selected);
+    if (!byId('manage-connections').hidden) await resetTargetOptions(selected);
     else byId('tree-route').replaceChildren();
     return message;
 }
 byId('save').onclick=()=>run(saveWebConfiguration);
-byId('import').onchange=()=>run(async()=>{const file=byId('import').files[0];if(!file)return;const data=JSON.parse(await file.text());const verdict=await api('validate',{config:data});if(!verdict.valid)throw Error(verdict.issues.join(' '));config=data;renderConfig([]);return 'File validated. Review and save to apply.';});
+byId('import').onchange=()=>run(async()=>{const file=byId('import').files[0];if(!file)return;const data=JSON.parse(await file.text());const verdict=await api('validate',{config:data});if(!verdict.valid)throw Error(verdict.issues.join(' '));config=data;renderConfig([]);if(!byId('manage-connections').hidden)await resetTargetOptions(byId('tree-route').value);return 'File validated. Review and save to apply.';});
 __TREE_SCRIPT__
 run(refresh);
 </script></body></html>

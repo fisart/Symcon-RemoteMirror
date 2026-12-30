@@ -55,9 +55,6 @@ function renderConnections() {
 
 async function selectTreeRoute() {
     const picker = byId('tree-route');
-    if (!picker.options.length) {
-        for (const route of status.connections) picker.add(new Option(route.folder, route.folder));
-    }
     treeRequests.abort();
     treeRequests = new AbortController();
     treeGeneration++;
@@ -65,10 +62,12 @@ async function selectTreeRoute() {
     chosenSource = chosenDestination = 0;
     for (const side of ['local', 'remote']) byId(side + '-tree').querySelector('ul').replaceChildren();
     byId('remote-tree').querySelector('[role=status]').textContent = 'Browse or search when you need the remote tree.';
+    byId('local-tree').querySelector('[role=status]').textContent = 'Browse or search the local tree.';
     describeMapping();
-    loadTargetEditor();
     refreshRootPicker();
-    if (picker.value) await showTreePage('local', byId('local-tree').querySelector('ul'));
+    setupView = 'status';
+    if (picker.value && status.connections.some(route => route.folder === picker.value)) selectedRoute = picker.value;
+    renderSetup();
 }
 
 async function fetchTree(side, parameters = {}) {
@@ -234,6 +233,7 @@ function stageTreeMapping() {
         selections.set(key(row), {...row, ...prior, Active: true, Delete: false, edited: true});
     }
     byId('feedback').textContent = 'Mapping staged. Review it here before saving.';
+    renderDraft();
 }
 
 for (const section of document.querySelectorAll('[data-tab]')) section.onclick = () => openDashboardTab(section.dataset.tab);
