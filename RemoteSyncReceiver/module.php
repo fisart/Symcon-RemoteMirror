@@ -87,7 +87,7 @@ class RemoteSyncReceiver extends IPSModule
     }
 
     /** Exposes bounded metadata for the already configured sender over authenticated JSON-RPC. */
-    public function InspectRoute(string $Source, string $Operation, int $ParentID, int $AfterID, int $ObjectID, string $Query = ''): string
+    public function InspectRoute(string $Source, string $Operation, int $ParentID, int $AfterID, int $ObjectID): string
     {
         $binding = $this->binding();
         if (($binding['source'] ?? '') !== $Source || $Source === '' ||
@@ -97,15 +97,22 @@ class RemoteSyncReceiver extends IPSModule
         if ($Operation === 'health') {
             return json_encode(['version' => 1, 'receiver' => $this->InstanceID], JSON_THROW_ON_ERROR);
         }
-        if ($Operation === 'search' && $AfterID >= 0) {
-            return json_encode(RemoteSyncObjectTree::search($Query, $AfterID), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
-        }
         if (!in_array($Operation, ['tree', 'picker'], true) || min($ParentID, $AfterID, $ObjectID) < 0) {
             throw new RuntimeException('Unsupported receiver inspection request.');
         }
         $picker = $Operation === 'picker';
         return json_encode(RemoteSyncObjectTree::read($picker ? [] : array_values($binding['maps']), $ParentID, $AfterID, $ObjectID, $picker),
             JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    public function SearchRoute(string $Source, int $AfterID, string $Query): string
+    {
+        $binding = $this->binding();
+        if (($binding['source'] ?? '') !== $Source || $Source === '' || $AfterID < 0 ||
+            ($binding['scriptRoot'] ?? 0) !== IPS_GetParent($this->InstanceID)) {
+            throw new RuntimeException('Receiver binding does not match this route.');
+        }
+        return json_encode(RemoteSyncObjectTree::search($Query, $AfterID), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     public function ValidateMappingPaths(string $Source, string $MappingJSON): string
