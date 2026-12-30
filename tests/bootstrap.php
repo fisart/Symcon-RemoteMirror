@@ -28,7 +28,7 @@ function IPS_GetConfiguration($id){return json_encode($GLOBALS['modules'][$id]->
 function IPS_GetProperty($id,$key){return $GLOBALS['modules'][$id]->properties[$key];}function IPS_ApplyChanges($id){$GLOBALS['modules'][$id]->ApplyChanges();}
 function IPS_GetObjectList(){return array_keys($GLOBALS['objects']);}
 function IPS_GetInstance($id){return ['ModuleInfo'=>['ModuleID'=>$GLOBALS['moduleIDs'][$id]??'{C6D3D6A3-0442-4217-9150-70588661C02D}']];}
-function IPS_GetParent($id){return IPS_GetObject($id)['ParentID'];}function IPS_GetVariable($id){return IPS_GetObject($id);}function IPS_GetName($id){return IPS_GetObject($id)['ObjectName'];}
+function IPS_GetParent($id){return IPS_GetObject($id)['ParentID'];}function IPS_GetVariable($id){return IPS_GetObject($id);}function IPS_GetName($id){return $id===0?'Test installation':IPS_GetObject($id)['ObjectName'];}
 function IPS_GetObject($id){if(!isset($GLOBALS['objects'][$id]))throw new RuntimeException('Object missing.');return $GLOBALS['objects'][$id];}
 function IPS_GetObjectIDByIdent($ident,$parent){foreach($GLOBALS['objects'] as $id=>$obj)if($obj['ParentID']===$parent&&$obj['ObjectIdent']===$ident)return $id;return 0;}
 function IPS_GetChildrenIDs($parent){return array_keys(array_filter($GLOBALS['objects'],fn($o)=>$o['ParentID']===$parent));}

@@ -12,7 +12,7 @@ function connectionTargets() {
     return config ? JSON.parse(byId('targets').value) : [];
 }
 
-async function openConnectionControls() {
+async function openConnectionControls(folder = '') {
     await loadConfiguration();
     if (!targetKeysLoaded) {
         try {
@@ -23,7 +23,11 @@ async function openConnectionControls() {
             byId('target-key').placeholder = 'Enter the existing Secrets reference';
         }
     }
-    if (!byId('tree-route').options.length) await resetTargetOptions();
+    if (!byId('tree-route').options.length) await resetTargetOptions(folder || selectedRoute);
+    else if (folder && byId('tree-route').value !== folder && connectionTargets().some(route => route.Name === folder)) {
+        byId('tree-route').value = folder;
+        await selectTreeRoute();
+    }
 }
 
 async function resetTargetOptions(selected = '') {
@@ -124,7 +128,6 @@ function removeFolderPair() {
     const pairs = JSON.parse(byId('roots').value).filter(pair => pair.LocalRootID !== source || pair.TargetFolder !== folder);
     for (const [id, row] of selections) if (row.LocalRootID === source && row.Folder === folder) selections.delete(id);
     byId('roots').value = JSON.stringify(pairs, null, 2);
-    renderRows();
     refreshRootPicker();
     return 'Root removal staged.';
 }
@@ -235,10 +238,21 @@ async function searchConnectionObjects(side, query, after = 0) {
     updateTreeStatus(side, result, (result.paths?.length ?? 0) + ' matches in this page.');
 }
 
+let managingRoute = false;
+async function manageRoute(folder) {
+    managingRoute = true;
+    const details = byId('manage-connections');
+    try {
+        details.open = true;
+        await openConnectionControls(folder);
+        details.scrollIntoView({block:'start'});
+    } finally {
+        managingRoute = false;
+    }
+}
+
 byId('manage-connections').ontoggle = () => {
-    if (!byId('manage-connections').open) return;
-    byId('manage-connections').append(byId('connection-controls'));
-    run(openConnectionControls);
+    if (byId('manage-connections').open && !managingRoute) run(openConnectionControls);
 };
 byId('new-target').onclick = () => {
     editableTarget = '';

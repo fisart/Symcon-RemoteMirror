@@ -175,6 +175,17 @@ trait RemoteSyncRouteInspection
     private function connectionSummary(): array
     {
         $routes = [];
+        $roots = [];
+        $active = [];
+        foreach (json_decode($this->ReadPropertyString('Roots'), true, 32, JSON_THROW_ON_ERROR) as $root) {
+            $folder = $root['TargetFolder'];
+            $roots[$folder] = ($roots[$folder] ?? 0) + 1;
+        }
+        foreach (json_decode($this->ReadAttributeString('SyncListCache'), true, 64, JSON_THROW_ON_ERROR) as $row) {
+            if (empty($row['Active']) || !empty($row['Delete'])) continue;
+            $folder = $row['Folder'];
+            $active[$folder] = ($active[$folder] ?? 0) + 1;
+        }
         foreach (json_decode($this->ReadPropertyString('Targets'), true, 32, JSON_THROW_ON_ERROR) as $target) {
             $peer = $this->inspectionPeer($target);
             $key = hash('sha256', $target['Name']);
@@ -186,6 +197,8 @@ trait RemoteSyncRouteInspection
                 'folder' => $target['Name'],
                 'receiver' => $peer['receiver'] ?? null,
                 'endpoint' => $peer['endpoint'] ?? null,
+                'roots' => $roots[$target['Name']] ?? 0,
+                'activeSelections' => $active[$target['Name']] ?? 0,
                 'type' => $host ? (str_ends_with(strtolower($host), '.ipmagic.de') ? 'IPMagic' : 'Own domain') : null,
                 'lastDelivery' => $identity && ($delivery['identity'] ?? null) === $identity ? $delivery['at'] : null,
                 'lastReceiverCheck' => $identity && ($check['identity'] ?? null) === $identity ? ($check['check'] ?? null) : null

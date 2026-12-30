@@ -1,6 +1,6 @@
 # RemoteSync connection controls
 
-Open **Connections → Manage targets, folders and selections**. The **Mappings** tab opens the same editor. The Connections summary and idle receiver check schedule remain independent of the editor.
+Open **Connections → Manage targets, folders and selections**. Starting with 1.17.0, **Manage route** also opens that editor for the selected route shown in the map and matrix. Connections is the single place to edit targets, root pairs and variable selections. The Connections summary and idle receiver check schedule remain independent of the editor.
 
 1. Add or edit the remote target using the folder name, existing Secrets key, remote script root ID and remote Secrets ID. Stage the target, drain and pause, then save. **Verify saved companion** uses the existing console setup operation and can create the receiver on the saved target. It runs only when explicitly requested.
 2. Use **Browse installation**, **Browse remote folders**, or search by object name or exact ID. The picker can find an object before it belongs to a mapping. Select **Use as source** and **Use as target**, then stage the folder pair. These controls select existing Symcon objects. Use the Symcon console to create categories or instances. Existing numeric IDs can also be entered directly.

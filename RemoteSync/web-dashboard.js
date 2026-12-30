@@ -1,0 +1,220 @@
+let selectedRoute = '';
+let routeView = 'map';
+let deliverySnapshot;
+let diagnosticSnapshot;
+
+function element(tag, text, className) {
+    const child = document.createElement(tag);
+    if (text != null) child.textContent = text;
+    if (className) child.className = className;
+    return child;
+}
+
+function formatTime(timestamp) {
+    return timestamp ? new Date(timestamp * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' UTC' : 'Unknown';
+}
+
+function statCards(target, cards) {
+    byId(target).replaceChildren(...cards.map(([mark, value, label]) => {
+        const card = element('div', null, 'stat');
+        const icon = element('span', mark, 'stat-icon');
+        icon.setAttribute('aria-hidden', 'true');
+        const caption = element('div');
+        caption.append(element('strong', Number(value).toLocaleString()), element('small', label));
+        card.append(icon, caption);
+        return card;
+    }));
+}
+
+function metricRows(target, rows) {
+    target.replaceChildren(...rows.map(([label, value]) => {
+        const line = element('div', null, 'metric');
+        line.append(element('dt', label), element('dd', String(value)));
+        return line;
+    }));
+}
+
+function routeHealth(route) {
+    const check = route.lastReceiverCheck;
+    if (!status.capture) return {label:'Sender paused', tone:''};
+    if (!status.idleCheckInterval) return {label:'Idle checks disabled', tone:''};
+    if (!check) return {label:'Health unknown', tone:''};
+    if (Date.now() / 1000 - check.at > status.idleCheckInterval * 2) return {label:'Check is stale', tone:'warn'};
+    if (check.status === 'reachable') return {label:'Reachable', tone:'good'};
+    return {label:check.status.replaceAll('_',' '), tone:'bad'};
+}
+
+function checkLabel(route) {
+    const check = route.lastReceiverCheck;
+    return check ? formatTime(check.at) + ' · ' + check.status.replaceAll('_',' ') : 'No check recorded';
+}
+
+function chooseRoute(folder) {
+    selectedRoute = folder;
+    renderConnections();
+}
+
+function routeChoice(route) {
+    const button = treeButton(route.folder, () => chooseRoute(route.folder));
+    button.classList.add('branch-button');
+    button.setAttribute('aria-pressed', String(selectedRoute === route.folder));
+    return button;
+}
+
+function renderRouteMap(routes) {
+    const node = element('div', null, 'map-node');
+    node.append(element('strong', status.sender?.name || 'This installation'),
+        element('small', (status.sender?.instance || 'RemoteSync sender') + (status.sender?.id ? ' · #' + status.sender.id : '')));
+    const branches = element('div', null, 'map-branches');
+    for (const route of routes) {
+        const row = element('div', null, 'map-branch');
+        const button = routeChoice(route);
+        const health = routeHealth(route);
+        button.append(element('small', [route.type, health.label].filter(Boolean).join(' · ')));
+        const line = element('span', null, 'map-line');
+        line.setAttribute('aria-hidden','true');
+        row.append(line, button);
+        branches.append(row);
+    }
+    if (!routes.length) branches.append(element('p', 'No remote targets configured.', 'hint'));
+    byId('route-map').replaceChildren(node, branches);
+}
+
+function renderRouteMatrix(routes) {
+    const table = element('table');
+    const headings = table.createTHead().insertRow();
+    for (const label of ['From → To', ...routes.map(route => route.folder)]) {
+        const header = element('th', label);
+        header.scope = 'col';
+        headings.append(header);
+    }
+    const row = table.createTBody().insertRow();
+    const sender = element('th', status.sender?.name || 'This installation');
+    sender.scope = 'row';
+    row.append(sender);
+    for (const route of routes) {
+        const target = row.insertCell();
+        const button = routeChoice(route);
+        const health = routeHealth(route);
+        button.replaceChildren(element('span', health.label, 'badge ' + health.tone));
+        button.setAttribute('aria-label', route.folder + ' · ' + health.label);
+        target.append(button);
+    }
+    byId('route-matrix').replaceChildren(table);
+}
+
+function renderRouteDetails(route) {
+    const panel = byId('route-detail');
+    panel.replaceChildren(element('p', 'Selected route', 'eyebrow'));
+    if (!route) {
+        panel.append(element('h2', 'Add a remote target'), treeButton('Manage targets', () => run(() => manageRoute(''))));
+        return;
+    }
+    const health = routeHealth(route);
+    panel.append(element('h2', route.folder), element('span', health.label, 'badge ' + health.tone));
+    panel.append(element('p', [route.type, route.endpoint].filter(Boolean).join(' · ') || 'HTTPS endpoint not yet observed.', 'route-type'));
+    if (route.endpoint) panel.append(element('p', 'TLS certificate and hostname verification enabled', 'hint'));
+    const metrics = element('dl', null, 'metrics');
+    metricRows(metrics, [
+        ['Receiver', route.receiver ? '#' + route.receiver : 'Unknown'],
+        ['Root pairs', route.roots ?? 'Unknown'],
+        ['Active selections', route.activeSelections ?? 'Unknown'],
+        ['Last acknowledged delivery', formatTime(route.lastDelivery)],
+        ['Last receiver check', checkLabel(route)]
+    ]);
+    const manage = treeButton('Manage route', () => run(() => manageRoute(route.folder)));
+    manage.classList.add('primary');
+    const delivery = treeButton('View delivery', async () => {
+        byId('delivery-route').dataset.requested = route.folder;
+        await openDashboardTab('delivery');
+    });
+    const actions = element('div', null, 'actions');
+    actions.append(manage, delivery);
+    panel.append(metrics, actions);
+}
+
+function renderDelivery() {
+    const {delivery, traffic} = deliverySnapshot;
+    const lanes = delivery.lanes;
+    const picker = byId('delivery-route');
+    const preferred = picker.dataset.requested || picker.value;
+    const names = [...new Set([...status.connections.map(route => route.folder), ...lanes.map(lane => lane.folder)])];
+    picker.replaceChildren(new Option('All routes', ''), ...names.map(name => new Option(name, name)));
+    picker.value = names.includes(preferred) ? preferred : '';
+    delete picker.dataset.requested;
+    const visible = lanes.filter(lane => !picker.value || lane.folder === picker.value);
+    const sum = field => visible.reduce((total, lane) => total + Number(lane[field] || 0), 0);
+    const retryCount = Object.keys(delivery.retry).length;
+    statCards('delivery-stats', [
+        ['↦', sum('normalPending'), 'Ordinary pending'],
+        ['↶', sum('historyPending'), 'Full History pending'],
+        ['▤', sum('historyBytes'), 'History bytes'],
+        ['↻', retryCount, 'Retrying lanes · sender']
+    ]);
+    byId('lanes').replaceChildren();
+    const balances = byId('lane-balances');
+    balances.replaceChildren();
+    const max = Math.max(1, ...visible.map(lane => Number(lane.normalPending) + Number(lane.historyPending)));
+    for (const lane of visible) {
+        const row = byId('lanes').insertRow();
+        for (const field of ['folder','lane','normalPending','historyPending','historyBytes']) cell(row, lane[field]);
+        const total = Number(lane.normalPending) + Number(lane.historyPending);
+        const line = element('div', null, 'lane-balance');
+        line.append(element('small', lane.folder + ' · lane ' + lane.lane + ' · ' + total + ' queued'));
+        const bar = element('progress');
+        bar.max = max;
+        bar.value = total;
+        bar.setAttribute('aria-label', lane.folder + ' lane ' + lane.lane + ', queued items');
+        line.append(bar);
+        balances.append(line);
+    }
+    if (!visible.length) balances.append(element('p', 'No delivery lanes recorded for this view.', 'hint'));
+    byId('retry').textContent = retryCount + ' lanes in transport retry across this sender.';
+    byId('traffic').textContent = JSON.stringify(traffic, null, 2);
+    byId('traffic-since').textContent = 'Since ' + formatTime(traffic.Since);
+    metricRows(byId('traffic-summary'), [
+        ['Accepted updates', traffic.AcceptedUpdates ?? 0], ['Successful batches', traffic.SuccessfulBatches ?? 0],
+        ['Failed batches', traffic.FailedBatches ?? 0], ['RPC requests', traffic.RPCRequests ?? 0]
+    ]);
+}
+
+function renderDiagnostics() {
+    const {debug, levels = {}} = diagnosticSnapshot;
+    const query = byId('event-search').value.trim().toLowerCase();
+    const level = byId('event-level').value;
+    const entries = (debug || '').split(/\r?\n/).filter(Boolean).reverse().map(line => {
+        const parts = line.match(/^(\S+)\s+\[(\d+)\]\s+(.*)$/);
+        const severity = parts ? Object.keys(levels).find(key => Number(levels[key]) === Number(parts[2])) || 'info' : 'info';
+        return {line, severity, date:parts?.[1], message:parts?.[3] ?? line};
+    });
+    const matching = entries.filter(event => (level === 'all' || event.severity === level) && event.line.toLowerCase().includes(query));
+    byId('event-count').textContent = matching.length + ' matching messages' + (matching.length > 100 ? ' · latest 100 shown' : '');
+    byId('debug').textContent = debug || 'No entries';
+    byId('events').replaceChildren(...matching.slice(0,100).map(event => {
+        const item = element('li');
+        const time = element('time', event.date ? event.date.replace('T',' ') : '—');
+        if (event.date) time.dateTime = event.date;
+        item.append(time, element('span', event.severity, 'badge ' + (event.severity === 'error' ? 'bad' : event.severity === 'warning' ? 'warn' : '')),
+            element('p', event.message));
+        return item;
+    }));
+}
+
+function openDashboardTab(tab) {
+    return run(async () => {
+        currentTab = tab;
+        for (const button of document.querySelectorAll('[data-tab]')) {
+            const active = button.dataset.tab === currentTab;
+            byId(button.dataset.tab).hidden = !active;
+            if (active) button.setAttribute('aria-current','page');
+            else button.removeAttribute('aria-current');
+        }
+        await refresh();
+        if (currentTab === 'connections' && byId('manage-connections').open) await openConnectionControls();
+    });
+}
+
+byId('delivery-route').onchange = () => {if (deliverySnapshot) renderDelivery();};
+byId('event-search').oninput = byId('event-level').onchange = () => {if (diagnosticSnapshot) renderDiagnostics();};
+byId('route-filter').onchange = () => {if (status) renderConnections();};
+for (const view of ['map','matrix']) byId('view-' + view).onclick = () => {routeView = view; if (status) renderConnections();};

@@ -25,23 +25,31 @@ async function loadConfiguration() {
 }
 
 function renderConnections() {
+    const routes = status.connections;
+    if (!routes.some(route => route.folder === selectedRoute)) selectedRoute = routes[0]?.folder || '';
+    statCards('connection-stats', [
+        ['↔', routes.length, 'Remote targets'],
+        ['▤', routes.filter(route => route.roots > 0).length, 'Mapped routes'],
+        ['⇄', routes.reduce((total, route) => total + (route.activeSelections || 0), 0), 'Active selections'],
+        ['✓', routes.filter(route => routeHealth(route).tone === 'good').length, 'Reachable receivers']
+    ]);
+    byId('route-map').hidden = routeView !== 'map';
+    byId('route-matrix').hidden = routeView !== 'matrix';
+    for (const view of ['map','matrix']) byId('view-' + view).setAttribute('aria-pressed', String(view === routeView));
+    if (routeView === 'map') renderRouteMap(routes);
+    else renderRouteMatrix(routes);
+    renderRouteDetails(routes.find(route => route.folder === selectedRoute));
     const body = byId('routes');
     body.replaceChildren();
-    const time = value => value ? new Date(value * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : 'Unknown';
-    for (const route of status.connections) {
+    const filter = byId('route-filter').value;
+    for (const route of routes) {
+        if ((filter === 'mapped' && !route.roots) || (filter === 'unmapped' && route.roots)) continue;
         const row = body.insertRow();
-        cell(row, route.folder + (route.receiver ? ' · #' + route.receiver : ''));
+        row.insertCell().append(routeChoice(route));
         cell(row, route.type ? route.type + ' · ' + route.endpoint : 'Endpoint not observed');
-        cell(row, time(route.lastDelivery));
-        let result = 'Idle health unknown';
-        if (route.lastReceiverCheck) {
-            const check = route.lastReceiverCheck;
-            result = time(check.at) + ' · ' + check.status.replaceAll('_', ' ');
-            if (Date.now() / 1000 - check.at > 2 * status.idleCheckInterval) result += ' · stale';
-        }
-        if (!status.capture) result += ' · sender paused';
-        if (!status.idleCheckInterval) result += ' · idle checks disabled';
-        cell(row, result);
+        cell(row, route.roots ?? '—');
+        cell(row, formatTime(route.lastDelivery));
+        cell(row, checkLabel(route));
     }
 }
 
@@ -225,23 +233,10 @@ function stageTreeMapping() {
         const prior = selections.get(key(row));
         selections.set(key(row), {...row, ...prior, Active: true, Delete: false, edited: true});
     }
-    renderRows();
-    byId('feedback').textContent = 'Mapping staged. Review and save in Administration.';
+    byId('feedback').textContent = 'Mapping staged. Review it here before saving.';
 }
 
-for (const section of document.querySelectorAll('[data-tab]')) {
-    section.onclick = () => run(async () => {
-        currentTab = section.dataset.tab;
-        for (const button of document.querySelectorAll('[data-tab]')) {
-            byId(button.dataset.tab).hidden = button !== section;
-            if (button === section) button.setAttribute('aria-current', 'page');
-            else button.removeAttribute('aria-current');
-        }
-        if (currentTab === 'mapping') byId('mapping').append(byId('connection-controls'));
-        if (currentTab === 'connections') byId('manage-connections').append(byId('connection-controls'));
-        await refresh();
-    });
-}
+for (const section of document.querySelectorAll('[data-tab]')) section.onclick = () => openDashboardTab(section.dataset.tab);
 byId('tree-route').onchange = () => run(selectTreeRoute);
 byId('browse-remote').onclick = () => run(() => showTreePage('remote', byId('remote-tree').querySelector('ul'), 0, 0, 0, 'picker'));
 byId('browse-local').onclick = () => run(() => showTreePage('local', byId('local-tree').querySelector('ul'), 0, 0, 0, 'picker'));
