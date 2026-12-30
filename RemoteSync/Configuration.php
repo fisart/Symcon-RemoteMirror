@@ -9,7 +9,7 @@ trait RemoteSyncConfiguration
     {
         return ['SyncEnabled'=>'boolean','DebugMode'=>'boolean','AutoCreate'=>'boolean','ReplicateProfiles'=>'boolean','OnlyChangedValues'=>'boolean','WebEnabled'=>'boolean',
             'LaneCount'=>'integer','BatchIntervalMs'=>'integer','PerformanceInterval'=>'integer','LocalPasswordModuleID'=>'integer','MaxBufferSize'=>'integer','RequestTimeout'=>'integer','PortalInstanceID'=>'integer','DocumentationInstanceID'=>'integer',
-            'LocalServerKey'=>'string','Targets'=>'string','Roots'=>'string'];
+            'IdleCheckInterval'=>'integer','LocalServerKey'=>'string','Targets'=>'string','Roots'=>'string'];
     }
     private static function canonical($value): string
     {
@@ -39,6 +39,8 @@ trait RemoteSyncConfiguration
         if(!is_array($d['Properties']??null)||!is_array($d['Attributes']??null)||!is_string($d['Attributes']['SyncListCache']??null))throw new RuntimeException('Properties and SyncListCache are required.');
         if(array_diff(array_keys($d),['schema','Properties','Attributes'])||array_diff(array_keys($d['Attributes']),['SyncListCache']))throw new RuntimeException('Unknown configuration fields.');
         $types=$this->propertyTypes();foreach($d['Properties'] as $k=>$v)if(!isset($types[$k])||gettype($v)!==$types[$k])throw new RuntimeException('Unknown property or invalid property type.');
+        $idleCheck = $d['Properties']['IdleCheckInterval'] ?? 0;
+        if ($idleCheck !== 0 && ($idleCheck < 30 || $idleCheck > 3600)) throw new RuntimeException('Idle receiver check interval must be 0 or 30 to 3600 seconds.');
         foreach(['Targets','Roots','LocalPasswordModuleID','LocalServerKey'] as $k)if(!array_key_exists($k,$d['Properties']))throw new RuntimeException('Required properties missing.');
         foreach(['LaneCount'=>[1,10],'BatchIntervalMs'=>[0,5000],'PerformanceInterval'=>[10,3600],'MaxBufferSize'=>[1,50000],'RequestTimeout'=>[30,600],'LocalPasswordModuleID'=>[0,99999],'PortalInstanceID'=>[0,99999],'DocumentationInstanceID'=>[0,99999]] as $k=>$range)if(isset($d['Properties'][$k])&&($d['Properties'][$k]<$range[0]||$d['Properties'][$k]>$range[1]))throw new RuntimeException('Configuration number outside supported range.');
         $targets=json_decode($d['Properties']['Targets'],true,32,JSON_THROW_ON_ERROR);$roots=json_decode($d['Properties']['Roots'],true,32,JSON_THROW_ON_ERROR);$rows=json_decode($d['Attributes']['SyncListCache'],true,32,JSON_THROW_ON_ERROR);

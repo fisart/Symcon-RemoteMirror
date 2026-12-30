@@ -26,3 +26,4 @@ jobs:
       - run: php -n tests/migration-regression.php
       - run: php -n tests/journal-regression.php
       - run: php -n tests/backup-protocol.php
+      - run: php -n tests/route-inspection.php

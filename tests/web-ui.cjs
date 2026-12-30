@@ -13,6 +13,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
             const row = {ObjectID:20001,Folder:'Fixture',Name:'Hall sensor',LocalRootID:10001,Active:true,FullHistory:false,Immediate:false,Action:false,Delete:false};
             let config = {Properties:{SyncEnabled:true,LocalServerKey:'site',Roots:'[]',Targets:'[]'},Attributes:{SyncListCache:JSON.stringify([row])}};
             let revision = 1;
+            const gets = [];
             await page.route('**/*', async route => {
                 const request = route.request(), url = new URL(request.url());
                 if(url.hostname!=='remote.test') return route.abort();
@@ -22,15 +23,46 @@ const {chromium} = require(process.argv[2] || 'playwright');
                     if(data.action==='save'){assert.equal(data.revision,String(revision));config=data.config;revision++;}
                     return route.fulfill({json:{ok:true,message:data.action}});
                 }
-                if(url.searchParams.get('action')==='status') return route.fulfill({json:{ok:true,version:'1.14.0',config,selections:[row],revision:String(revision),
-                    csrf:'fixture',delivery:{lanes:[{folder:'Fixture',lane:1,normalPending:0,historyPending:2,historyBytes:812}],retry:{}},traffic:{},debug:'debug fixture'}});
-                return route.fulfill({contentType:'text/html',body:fs.readFileSync(path.join(__dirname,'../RemoteSync/web.html'),'utf8')});
+                const action = url.searchParams.get('action');
+                if (action) gets.push(action);
+                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.15.0',capture:config.Properties.SyncEnabled,
+                    csrf:'fixture',portal:'/hook/alarm_portal_10',connections:[{folder:'Fixture',receiver:45678,type:'Own domain',
+                        endpoint:'https://example.test/api/',lastDelivery:1798588800,lastReceiverCheck:{at:1798588860,status:'reachable'}}],idleCheckInterval:60}});
+                if (action === 'configuration') return route.fulfill({json:{config,revision:String(revision)}});
+                if (action === 'delivery') return route.fulfill({json:{delivery:{lanes:[{folder:'Fixture',lane:1,normalPending:0,historyPending:2,historyBytes:812}],retry:{}},traffic:{}}});
+                if (action === 'tree') {
+                    const side = url.searchParams.get('side');
+                    gets.push('tree:' + side);
+                    const root = {id:10001,parent:0,name:'Hall',type:0,children:true};
+                    const variable = {id:20001,parent:10001,name:'Hall sensor',type:2,children:false};
+                    const nodes = url.searchParams.has('id') ? [root, variable] :
+                        url.searchParams.get('parent') === '10001' ? [variable] : [root];
+                    return route.fulfill({json:{nodes,next:null}});
+                }
+                const html = fs.readFileSync(path.join(__dirname,'../RemoteSync/web.html'),'utf8');
+                const script = fs.readFileSync(path.join(__dirname,'../RemoteSync/web-tree.js'),'utf8');
+                return route.fulfill({contentType:'text/html',body:html.replace('__TREE_SCRIPT__',()=>script)});
             });
             await page.goto('https://remote.test/hook/remote_sync_321');
-            await page.getByText('Version 1.14.0 · Capture enabled').waitFor();checks++;
+            await page.getByText('Version 1.15.0 · Capture enabled').waitFor();checks++;
+            assert.deepEqual(gets,['summary']);checks++;
+            assert.equal(await page.getByRole('link',{name:'Main Portal'}).getAttribute('href'),'/hook/alarm_portal_10');checks++;
+            assert.ok((await page.locator('#connections thead').innerText()).includes('Last acknowledged delivery'));checks++;
+            assert.ok((await page.locator('#connections thead').innerText()).includes('Last receiver check'));checks++;
+            await page.getByRole('button',{name:'Mappings',exact:true}).click();
+            await page.getByRole('button',{name:'Expand Hall',exact:true}).waitFor();checks++;
+            assert.equal(gets.includes('tree:remote'),false);checks++;
+            await page.locator('#local-tree input[type=search]').fill('#20001');
+            await page.locator('#local-tree [data-find]').click();
+            await page.locator('#local-tree .match[data-id="20001"]').waitFor();checks++;
+            await page.getByRole('button',{name:'Browse remote folders'}).click();
+            await page.locator('#remote-tree li[data-id="10001"]').waitFor();checks++;
+            await page.getByRole('button',{name:'Delivery',exact:true}).click();
+            await page.locator('#lanes td').last().waitFor();
             assert.equal(await page.locator('#lanes td').last().textContent(),'812');checks++;
+            await page.getByRole('button',{name:'Administration',exact:true}).click();
             await page.getByRole('button',{name:'Pause capture'}).click();
-            await page.getByText('Version 1.14.0 · Capture paused').waitFor();checks++;
+            await page.getByText('Version 1.15.0 · Capture paused').waitFor();checks++;
             await page.getByLabel('FullHistory Hall sensor (20001)').check();
             await page.getByRole('button',{name:'Save configuration'}).click();
             await page.waitForFunction(()=>document.getElementById('feedback').textContent==='save');

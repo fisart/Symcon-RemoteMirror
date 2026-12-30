@@ -115,7 +115,10 @@ trait RemoteSyncAdministration
                 switch($action){
                     case 'save':
                         if(!is_string($body['revision']??null)||!hash_equals(hash('sha256',$this->ExportConfig()),$body['revision']))throw new RuntimeException('Configuration changed elsewhere. Refresh before saving.');
-                        $r=$this->importNative(json_encode($body['config']??null,JSON_THROW_ON_ERROR),$body['revision']);if(!$r['status'])throw new RuntimeException(implode(' ',$r['messages']));$message=implode(' ',$r['messages']);break;
+                        if ($this->ReadPropertyBoolean('SyncEnabled') || $this->hasPendingDelivery()) throw new RuntimeException('Drain delivery and pause capture before saving.');
+                        $json = json_encode($body['config'] ?? null, JSON_THROW_ON_ERROR);
+                        $this->validateWebMappingPaths($this->validatedConfig($json));
+                        $r=$this->importNative($json,$body['revision']);if(!$r['status'])throw new RuntimeException(implode(' ',$r['messages']));$message=implode(' ',$r['messages']);break;
                     case 'validate':$message=json_decode($this->ValidateConfigurationBackup(json_encode($body['config']??null,JSON_THROW_ON_ERROR)),true);break;
                     case 'enable':$this->SetSynchronization(true);$message='Synchronization enabled. Queued history will resume.';break;
                     case 'pause':$this->SetSynchronization(false);$message='Synchronization paused. New source events are not captured while paused; pending history is retained.';break;
@@ -129,6 +132,44 @@ trait RemoteSyncAdministration
                 header('Content-Type: application/json');echo json_encode(['ok'=>true,'message'=>$message],JSON_THROW_ON_ERROR);return;
             }
             if($method!=='GET'){http_response_code(405);return;}
+            if ($action === 'summary') {
+                $portal = $this->ReadPropertyInteger('PortalInstanceID');
+                if (!$portal || !IPS_InstanceExists($portal) || strtoupper(IPS_GetInstance($portal)['ModuleInfo']['ModuleID'] ?? '') !== '{922E5A10-A048-463D-A973-97B4BBD9096B}') {
+                    $portal = 0;
+                }
+                header('Content-Type: application/json');
+                echo json_encode([
+                    'ok' => true,
+                    'version' => self::VERSION,
+                    'capture' => $this->ReadPropertyBoolean('SyncEnabled'),
+                    'idleCheckInterval' => $this->ReadPropertyInteger('IdleCheckInterval'),
+                    'portal' => $portal ? '/hook/alarm_portal_' . $portal : '',
+                    'documentation' => $this->ReadPropertyInteger('DocumentationInstanceID') ? '/hook/alarm_documentation_' . $this->ReadPropertyInteger('DocumentationInstanceID') : '',
+                    'csrf' => $this->csrf($vault, (int) floor(time() / 3600)),
+                    'connections' => $this->connectionSummary()
+                ], JSON_THROW_ON_ERROR);
+                return;
+            }
+            if ($action === 'tree') {
+                header('Content-Type: application/json');
+                echo json_encode($this->administrationTree($_GET), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+                return;
+            }
+            if ($action === 'configuration' || $action === 'delivery' || $action === 'diagnostics') {
+                if ($action === 'configuration') {
+                    $export = $this->ExportConfig();
+                    $config = json_decode($export, true, 64, JSON_THROW_ON_ERROR);
+                    $result = ['config' => $config, 'revision' => hash('sha256', $export)];
+                } elseif ($action === 'delivery') {
+                    $result = ['delivery' => json_decode($this->GetDeliveryStatus(), true), 'traffic' => json_decode($this->GetTrafficStatistics(), true)];
+                } else {
+                    $debug = IPS_GetObjectIDByIdent('Debug', $this->InstanceID);
+                    $result = ['debug' => $debug ? GetValue($debug) : ''];
+                }
+                header('Content-Type: application/json');
+                echo json_encode($result, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+                return;
+            }
             if($action==='export'){header('Content-Type: application/json');header('Content-Disposition: attachment; filename="RemoteSync-'.$this->InstanceID.'.json"');echo $this->ExportConfig();return;}
             if($action==='status'){
                 $config=json_decode($this->ExportConfig(),true);$debug=@IPS_GetObjectIDByIdent('Debug',$this->InstanceID);$rows=json_decode($config['Attributes']['SyncListCache'],true);$known=[];
@@ -140,7 +181,8 @@ trait RemoteSyncAdministration
             }
             if($action!=='')throw new RuntimeException('Unknown page action.');
             $nonce=bin2hex(random_bytes(16));header("Content-Security-Policy: default-src 'none'; script-src 'nonce-$nonce'; style-src 'nonce-$nonce'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");header('Content-Type: text/html; charset=utf-8');
-            echo str_replace('__NONCE__',$nonce,file_get_contents(__DIR__.'/web.html'));
+            $page = str_replace('__TREE_SCRIPT__', file_get_contents(__DIR__ . '/web-tree.js'), file_get_contents(__DIR__ . '/web.html'));
+            echo str_replace('__NONCE__', $nonce, $page);
         }catch(Throwable $e){http_response_code(400);header('Content-Type: application/json');echo json_encode(['ok'=>false,'error'=>$e instanceof JsonException?'Invalid JSON.':$e->getMessage()],JSON_INVALID_UTF8_SUBSTITUTE);}
     }
 }

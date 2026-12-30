@@ -2,7 +2,7 @@
 declare(strict_types=1);
 // In-process Symcon and cURL doubles. Run with php -n; no network, live variables or credentials.
 const VM_UPDATE=10603,KR_READY=10103,IPS_KERNELMESSAGE=10100,KL_MESSAGE=0,KL_WARNING=1,KL_ERROR=2;
-foreach(['CURLOPT_URL','CURLOPT_POST','CURLOPT_RETURNTRANSFER','CURLOPT_POSTFIELDS','CURLOPT_HTTPHEADER','CURLOPT_TIMEOUT','CURLOPT_CONNECTTIMEOUT','CURLOPT_SSL_VERIFYPEER','CURLOPT_SSL_VERIFYHOST','CURLOPT_USERPWD','CURLOPT_FOLLOWLOCATION','CURLINFO_HTTP_CODE'] as $i=>$key)if(!defined($key))define($key,100+$i);
+foreach(['CURLOPT_URL','CURLOPT_POST','CURLOPT_RETURNTRANSFER','CURLOPT_POSTFIELDS','CURLOPT_HTTPHEADER','CURLOPT_TIMEOUT','CURLOPT_CONNECTTIMEOUT','CURLOPT_SSL_VERIFYPEER','CURLOPT_SSL_VERIFYHOST','CURLOPT_USERPWD','CURLOPT_FOLLOWLOCATION','CURLINFO_HTTP_CODE','CURLOPT_TIMEOUT_MS','CURLOPT_CONNECTTIMEOUT_MS','CURLOPT_NOSIGNAL','CURLOPT_WRITEFUNCTION'] as $i=>$key)if(!defined($key))define($key,100+$i);
 $GLOBALS['suiteRoot']=sys_get_temp_dir().'/rs-tests-'.bin2hex(random_bytes(8));mkdir($GLOBALS['suiteRoot'],0700,true);
 $GLOBALS['modules']=[];$GLOBALS['objects']=[];$GLOBALS['profiles']=[];$GLOBALS['values']=[];$GLOBALS['logs']=[];$GLOBALS['locks']=[];$GLOBALS['jobs']=[];$GLOBALS['requests']=[];$GLOBALS['nextID']=50000;$GLOBALS['testCount']=0;$GLOBALS['run']=0;
 class IPSModule {
@@ -49,8 +49,21 @@ function IPS_VariableProfileExists($name){return isset($GLOBALS['profiles'][$nam
 function IPS_CreateVariableProfile($n,$t){$GLOBALS['profiles'][$n]=['ProfileType'=>$t];}function IPS_SetVariableProfileIcon(...$a){}function IPS_SetVariableProfileText(...$a){}function IPS_SetVariableProfileValues(...$a){}function IPS_SetVariableProfileDigits(...$a){}function IPS_SetVariableProfileAssociation(...$a){}
 function SEC_GetSecret($id,$key){$GLOBALS['reads']=($GLOBALS['reads']??0)+1;if($GLOBALS['secretFail']??false)throw new RuntimeException('Synthetic secret refused');return $GLOBALS['secret'];}
 function SEC_GetKeys($id){if($GLOBALS['secretFail']??false)throw new RuntimeException('Synthetic secret refused');return '["local","remote"]';}
-function curl_init($url=null){return new stdClass();}function curl_setopt_array($h,$o){$h->options=$o;$GLOBALS['curlOptions']=$o;return true;}
-function curl_exec($h){$r=json_decode($h->options[CURLOPT_POSTFIELDS],true);$GLOBALS['requests'][]=$r;if(isset($GLOBALS['duringRequest'])){$f=$GLOBALS['duringRequest'];unset($GLOBALS['duringRequest']);$f();}if($GLOBALS['transportFail']??false)return false;if(isset($GLOBALS['rawResponse']))return $GLOBALS['rawResponse'];if(isset($GLOBALS['rpcError']))return json_encode(['jsonrpc'=>'2.0','id'=>$r['id'],'error'=>$GLOBALS['rpcError']]);$result=isset($GLOBALS['rpcHandler'])?($GLOBALS['rpcHandler'])($r['method'],$r['params']):null;return json_encode(['jsonrpc'=>'2.0','id'=>$r['id'],'result'=>$result]);}
+function curl_init($url=null){return new stdClass();}function curl_setopt_array($h,$o){$h->options=$o+($h->options??[]);$GLOBALS['curlOptions']=$h->options;return true;}
+function curl_exec($h){
+    $r=json_decode($h->options[CURLOPT_POSTFIELDS],true);
+    $GLOBALS['requests'][]=$r;
+    if(isset($GLOBALS['duringRequest'])){$f=$GLOBALS['duringRequest'];unset($GLOBALS['duringRequest']);$f();}
+    if($GLOBALS['transportFail']??false)return false;
+    if(isset($GLOBALS['rawResponse']))$body=$GLOBALS['rawResponse'];
+    elseif(isset($GLOBALS['rpcError']))$body=json_encode(['jsonrpc'=>'2.0','id'=>$r['id'],'error'=>$GLOBALS['rpcError']]);
+    else {
+        $result=isset($GLOBALS['rpcHandler'])?($GLOBALS['rpcHandler'])($r['method'],$r['params']):null;
+        $body=json_encode(['jsonrpc'=>'2.0','id'=>$r['id'],'result'=>$result]);
+    }
+    $write=$h->options[CURLOPT_WRITEFUNCTION]??null;
+    return $write ? $write($h,$body)===strlen($body) : $body;
+}
 function curl_getinfo($h,$key){return $GLOBALS['httpStatus']??200;}function curl_errno($h){return ($GLOBALS['transportFail']??false)?7:0;}function curl_close($h){}
 function check(bool $ok,string $message):void{$GLOBALS['testCount']++;if(!$ok)throw new RuntimeException('FAIL: '.$message);}
 function throws(callable $f,string $message):void{try{$f();}catch(Throwable $e){check(true,$message);return;}check(false,$message);}

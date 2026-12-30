@@ -7,12 +7,13 @@ require_once __DIR__ . '/Delivery.php';
 require_once __DIR__ . '/Provision.php';
 require_once __DIR__ . '/Configuration.php';
 require_once __DIR__ . '/Administration.php';
+require_once __DIR__ . '/RouteInspection.php';
 
 class RemoteSync extends IPSModule
 {
-    use RemoteSyncDelivery, RemoteSyncProvision, RemoteSyncConfiguration, RemoteSyncAdministration;
+    use RemoteSyncDelivery, RemoteSyncProvision, RemoteSyncConfiguration, RemoteSyncAdministration, RemoteSyncRouteInspection;
 
-    const VERSION = '1.14.9';
+    const VERSION = '1.15.0';
     private $rpcClient = null;
     private $config = [];
     private $buffer = [];
@@ -26,10 +27,12 @@ class RemoteSync extends IPSModule
         $this->createAdministration();
         $this->RegisterPropertyBoolean('SyncEnabled', true);
         $this->RegisterPropertyInteger('RequestTimeout', 120);
+        $this->RegisterPropertyInteger('IdleCheckInterval', 60);
         $this->RegisterAttributeString('SourceIdentity', '');
         $this->RegisterAttributeString('_DeliveryLanes', '{}');
         $this->RegisterAttributeString('_DeliveryRetry', '{}');
         $this->RegisterTimer('ProvisionTargets', 0, 'RS_ProvisionTargets($_IPS["TARGET"]);');
+        $this->RegisterTimer('CheckIdleReceivers', 0, 'RS_CheckIdleReceivers($_IPS["TARGET"]);');
 
         $this->rpcClient = null;
         $this->config = [];
@@ -358,6 +361,8 @@ class RemoteSync extends IPSModule
         $this->SetTimerInterval('UpdatePerformanceTimer', max(10, $this->ReadPropertyInteger('PerformanceInterval')) * 1000);
         $this->SetTimerInterval('FailedBatchRetry', 0);
         $this->SetTimerInterval('ProvisionTargets', $enabled && json_decode($this->ReadPropertyString('Targets'), true) ? 1000 : 0);
+        $this->restartIdleIntervals();
+        $this->SetTimerInterval('CheckIdleReceivers', $enabled && $this->ReadPropertyInteger('IdleCheckInterval') > 0 ? 5000 : 0);
         if ($enabled) {
             $this->DispatchPendingBatches();
             if ($work) IPS_RunScriptText('RS_ProcessSync(' . $this->InstanceID . ');');
@@ -790,6 +795,24 @@ class RemoteSync_RPCClient
     public function __construct(private array $connection, private int $timeout, private $onRequest) {}
 
     public function endpoint(): string { return $this->connection['url']; }
+
+    public function inspect(int $receiver, string $source, string $operation, int $parent = 0, int $after = 0, int $object = 0): array
+    {
+        $reply = RemoteSyncConnectionV2::call($this->connection, 'RSR_InspectRoute',
+            [$receiver, $source, $operation, $parent, $after, $object], $this->timeout, null, true);
+        if (!is_string($reply)) throw new RuntimeException('Invalid receiver inspection response.');
+        $body = json_decode($reply, true, 32, JSON_THROW_ON_ERROR);
+        if (!is_array($body)) throw new RuntimeException('Invalid receiver inspection response.');
+        return $body;
+    }
+
+    public function validateMappingPaths(int $receiver, string $source, array $paths): array
+    {
+        $reply = RemoteSyncConnectionV2::call($this->connection, 'RSR_ValidateMappingPaths',
+            [$receiver, $source, json_encode($paths, JSON_THROW_ON_ERROR)], $this->timeout, null, true);
+        if ($reply !== 'ok') throw new RuntimeException('Receiver did not validate the proposed destination paths.');
+        return ['ok' => true];
+    }
 
     public function __call($method, $params)
     {

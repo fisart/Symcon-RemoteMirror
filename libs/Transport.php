@@ -18,8 +18,9 @@ final class RemoteSyncConnectionV2
         $url='https://'.$p['host'].(isset($p['port'])?':'.$p['port']:'').'/api/';
         return ['url'=>$url,'user'=>$user,'pass'=>$pass];
     }
-    public static function call(array $connection,string $method,array $params,int $timeout=120,?callable $count=null)
+    public static function call(array $connection,string $method,array $params,int $timeout=120,?callable $count=null,bool $interactive=false)
     {
+        $deadline = hrtime(true) + 2_000_000_000;
         $id = random_int(1, 2147483647);
         $body=json_encode(['jsonrpc'=>'2.0','id'=>$id,'method'=>$method,'params'=>$params],JSON_PRESERVE_ZERO_FRACTION|JSON_THROW_ON_ERROR);
         $ch=curl_init($connection['url']);
@@ -27,6 +28,19 @@ final class RemoteSyncConnectionV2
             CURLOPT_HTTPHEADER=>['Content-Type: application/json'],CURLOPT_USERPWD=>$connection['user'].':'.$connection['pass'],
             CURLOPT_TIMEOUT=>max(30,min(600,$timeout)),CURLOPT_CONNECTTIMEOUT=>30,
             CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_FOLLOWLOCATION=>false]);
+        $response = '';
+        if ($interactive) {
+            curl_setopt_array($ch, [
+                CURLOPT_TIMEOUT_MS => 2000,
+                CURLOPT_CONNECTTIMEOUT_MS => 1500,
+                CURLOPT_NOSIGNAL => true,
+                CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$response): int {
+                    if (strlen($response) + strlen($chunk) > 262144) return 0;
+                    $response .= $chunk;
+                    return strlen($chunk);
+                }
+            ]);
+        }
         $temporaryCAFile = null;
         try {
             if ($count) $count(strlen($body));
@@ -74,7 +88,14 @@ final class RemoteSyncConnectionV2
                     return @file_put_contents($tempFile, $intermediates, FILE_APPEND) === strlen($intermediates);
                 };
 
-                if ($completeCAFile($ch) && curl_setopt($ch, CURLOPT_CAINFO, $temporaryCAFile)) {
+                $remaining = (int) floor(($deadline - hrtime(true)) / 1_000_000);
+                if ($completeCAFile($ch) && (!$interactive || ($remaining = (int) floor(($deadline - hrtime(true)) / 1_000_000)) > 0)
+                    && curl_setopt($ch, CURLOPT_CAINFO, $temporaryCAFile)) {
+                    if ($interactive) {
+                        $response = '';
+                        curl_setopt($ch, CURLOPT_TIMEOUT_MS, $remaining);
+                        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT_MS, min(1500, $remaining));
+                    }
                     if ($count) $count(strlen($body));
                     $raw = curl_exec($ch);
                     $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -84,6 +105,7 @@ final class RemoteSyncConnectionV2
 
             if ($raw===false) throw new RuntimeException('Remote transport failed (cURL '.$errno.'). Check reachability and the HTTPS certificate. Outcome may be unknown.');
             if ($status!==200) throw new RuntimeException('Remote endpoint returned HTTP '.$status.'.');
+            if ($interactive) $raw = $response;
             try {$r=json_decode($raw,true,64,JSON_THROW_ON_ERROR);}catch(Throwable $e){throw new RuntimeException('Remote endpoint returned invalid JSON.');}
             if (!is_array($r)||($r['jsonrpc']??'')!=='2.0'||($r['id']??null)!==$id||array_key_exists('result',$r)===array_key_exists('error',$r)) throw new RuntimeException('Invalid JSON-RPC response envelope.');
             if (array_key_exists('error',$r)) throw new RuntimeException('Remote API rejected '.$method.' (code '.(int)($r['error']['code']??0).').',(int)($r['error']['code']??0));
