@@ -6,12 +6,30 @@
 @media(max-width:700px){.tree-panes{grid-template-columns:minmax(0,1fr)}}
 </style></head><body><header><h1>RemoteSync</h1><p id="state"></p><nav id="nav"></nav><button id="refresh">Refresh current tab</button>
 <nav class="tabbar" aria-label="RemoteSync sections"><button data-tab="connections" aria-current="page">Connections</button><button data-tab="mapping">Mappings</button><button data-tab="delivery">Delivery</button><button data-tab="diagnostics">Diagnostics</button><button data-tab="admin">Administration</button></nav></header>
-<section id="connections"><h2>Connections</h2><p>Receiver checks run on this sender when a route is idle.</p><div class="scroll"><table><thead><tr><th>Route and receiver</th><th>HTTPS connection</th><th>Last acknowledged delivery</th><th>Last receiver check</th></tr></thead><tbody id="routes"></tbody></table></div></section>
-<section id="mapping" hidden><h2>Mappings</h2><label>Route <select id="tree-route"></select></label><div class="tree-panes">
-<div class="tree" id="local-tree"><h3>Local object tree</h3><label>Object ID or loaded name <input type="search"></label><button data-find="local">Find</button><p role="status"></p><ul></ul></div>
-<div class="tree" id="remote-tree"><h3>Remote destination</h3><label>Object ID or loaded name <input type="search"></label><button data-find="remote">Find</button><button id="browse-remote">Browse remote folders</button><p role="status"></p><ul></ul></div>
+<section id="connections"><h2>Connections</h2><p>Receiver checks run on this sender when a route is idle.</p><div class="scroll"><table><thead><tr><th>Route and receiver</th><th>HTTPS connection</th><th>Last acknowledged delivery</th><th>Last receiver check</th></tr></thead><tbody id="routes"></tbody></table></div><details id="manage-connections"><summary>Manage targets, folders and selections</summary></details></section>
+<section id="mapping" hidden><div id="connection-controls"><h2>Manage connections</h2>
+<h3>1. Remote targets and connection setup</h3>
+<label>Route <select id="tree-route"></select></label>
+<div><label>Folder name <input id="target-name"></label><label>Remote server key <input id="target-key" list="target-keys"></label><datalist id="target-keys"></datalist>
+<label>Remote script root ID <input id="target-script" type="number" min="10000" max="99999"></label><label>Remote Secrets ID <input id="target-secrets" type="number" min="10000" max="99999"></label></div>
+<div><button id="new-target">Add target</button> <button id="stage-target">Stage target</button> <button id="remove-target">Remove unused target</button> <button id="verify-companion">Verify saved companion</button></div>
+<h3>2. Pair source and destination folders</h3>
+<label>Saved source root <select id="selected-root"></select></label>
+<label>Source ID <input id="draft-source" type="number" min="1"></label><label>Destination ID <input id="draft-destination" type="number" min="1"></label>
+<button id="stage-root">Stage folder pair</button> <button id="remove-root">Remove folder pair</button>
+<div class="tree-panes">
+<div class="tree" id="local-tree"><h3>Local object tree</h3><label>Object ID or name <input type="search"></label><button data-find="local">Find</button><button id="browse-local">Browse installation</button><p role="status"></p><ul></ul></div>
+<div class="tree" id="remote-tree"><h3>Remote destination</h3><label>Object ID or name <input type="search"></label><button data-find="remote">Find</button><button id="browse-remote">Browse remote folders</button><p role="status"></p><ul></ul></div>
 </div><p id="mapping-preview"></p><button id="stage-mapping" disabled>Stage selected variables</button>
-<p>Expand a source root, select its variables, then review the draft in Administration.</p></section>
+<h3>3. Individual selections per target</h3>
+<p>Choose a saved or staged source root to edit Sync, Full History, Immediate, Reverse Action and Delete Remote.</p>
+<label>Filter variables by ID or name <input id="route-variable-filter" type="search"></label>
+<label>Selection filter <select id="route-selection-filter"><option value="">All</option><option value="Active">Sync</option><option value="FullHistory">Full History</option><option value="Immediate">Immediate</option><option value="Action">Reverse Action</option><option value="Delete">Delete Remote</option></select></label>
+<div id="route-batch"></div>
+<p id="route-variables-status" role="status"></p>
+<div class="scroll"><table><thead><tr><th>ID and variable name</th><th>Sync</th><th>Full History</th><th>Immediate</th><th>Reverse Action</th><th>Delete Remote</th></tr></thead><tbody id="route-variables"></tbody></table></div>
+<button id="route-prev">Previous page</button> <button id="route-next">Next page</button> <button id="connection-save">Save all staged changes</button>
+<p>Drain delivery and pause capture before saving. Remote deletions remain pending until synchronization runs.</p></div></section>
 <section id="delivery" hidden><h2>Delivery</h2><div class="scroll"><table><thead><tr><th>Target</th><th>Lane</th><th>Ordinary pending</th><th>History pending</th><th>History bytes</th></tr></thead><tbody id="lanes"></tbody></table></div><p id="retry"></p><details><summary>Traffic counters</summary><pre id="traffic"></pre><button data-action="resetCounters">Reset counters</button></details></section>
 <section id="admin" hidden><h2>Administration</h2><button data-action="pause">Pause capture</button> <button data-action="enable">Resume capture</button> <button data-action="sync">Sync current values</button> <button data-action="portal">Add to Main Portal</button><p>Drain queued delivery, then pause capture before saving or importing settings.</p><div id="properties"></div><details><summary>Targets and root mappings</summary><label for="targets">Targets</label><textarea id="targets"></textarea><label for="roots">Root mappings</label><textarea id="roots"></textarea></details>
 <h3>Variable selections</h3><p>Immediate bypasses the batching delay. Full History retains every accepted value until acknowledged. Select both when every urgent value matters.</p><label>Filter <input id="filter" type="search"></label><div class="scroll"><table><thead><tr><th>Variable</th><th>Target</th><th>Active</th><th>History</th><th>Immediate</th><th>Action</th><th>Delete</th></tr></thead><tbody id="rows"></tbody></table></div>
@@ -84,7 +102,8 @@ async function refresh(){
     }
     if (currentTab === 'diagnostics') byId('debug').textContent = (await read('diagnostics')).debug || 'No entries';
     if (currentTab === 'mapping' || currentTab === 'admin') await loadConfiguration();
-    if (currentTab === 'mapping' && !byId('tree-route').options.length) await selectTreeRoute();
+    if (currentTab === 'mapping') await openConnectionControls();
+    if (currentTab === 'admin') renderRows();
 }
 async function run(task){try{const result=await task();byId('feedback').textContent=typeof result==='object'?JSON.stringify(result):result||'Ready';}catch(e){byId('feedback').textContent=e.message;}}
 for (const button of document.querySelectorAll('[data-action]')) button.onclick = () => run(async () => {
@@ -107,7 +126,17 @@ for (const button of document.querySelectorAll('[data-action]')) button.onclick 
 });
 byId('refresh').onclick=()=>run(refresh);byId('filter').oninput=renderRows;
 byId('validate').onclick=()=>run(()=>api('validate',{config:currentConfig()}));
-byId('save').onclick=()=>run(async()=>{const msg=await api('save',{config:currentConfig(),revision});config=undefined;await refresh();return msg;});
+async function saveWebConfiguration() {
+    const selected = byId('tree-route').value;
+    const message = await api('save', {config:currentConfig(),revision});
+    config = undefined;
+    treeCache.clear();
+    await loadConfiguration();
+    await refresh();
+    if (byId('connection-controls').offsetWidth) await resetTargetOptions(selected);
+    return message;
+}
+byId('save').onclick=()=>run(saveWebConfiguration);
 byId('import').onchange=()=>run(async()=>{const file=byId('import').files[0];if(!file)return;const data=JSON.parse(await file.text());const verdict=await api('validate',{config:data});if(!verdict.valid)throw Error(verdict.issues.join(' '));config=data;renderConfig([]);return 'File validated. Review and save to apply.';});
 __TREE_SCRIPT__
 run(refresh);

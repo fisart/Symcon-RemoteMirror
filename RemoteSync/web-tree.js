@@ -58,6 +58,8 @@ async function selectTreeRoute() {
     for (const side of ['local', 'remote']) byId(side + '-tree').querySelector('ul').replaceChildren();
     byId('remote-tree').querySelector('[role=status]').textContent = 'Browse or search when you need the remote tree.';
     describeMapping();
+    loadTargetEditor();
+    refreshRootPicker();
     if (picker.value) await showTreePage('local', byId('local-tree').querySelector('ul'));
 }
 
@@ -79,22 +81,22 @@ function updateTreeStatus(side, result, fallback = '') {
         (result.staleSince ? 'Cached snapshot from ' + new Date(result.staleSince * 1000).toISOString() : fallback);
 }
 
-async function showTreePage(side, list, parent = 0, after = 0, sourceRoot = 0) {
+async function showTreePage(side, list, parent = 0, after = 0, sourceRoot = 0, scope = '') {
     const generation = treeGeneration;
     updateTreeStatus(side, {}, 'Loading…');
     try {
-        const result = await fetchTree(side, {parent, after});
+        const result = await fetchTree(side, {parent, after, scope});
         if (generation !== treeGeneration || !list.isConnected) return;
-        list.replaceChildren(...result.nodes.map(node => makeTreeNode(side, node, sourceRoot)));
+        list.replaceChildren(...result.nodes.map(node => makeTreeNode(side, node, sourceRoot, scope)));
         updateTreeStatus(side, result, result.nodes.length ? '' : 'No objects in this branch.');
         if (result.next) {
             const next = document.createElement('li');
-            next.append(treeButton('Next page', () => showTreePage(side, list, parent, result.next, sourceRoot)));
+            next.append(treeButton('Next page', () => showTreePage(side, list, parent, result.next, sourceRoot, scope)));
             list.append(next);
         }
         if (after) {
             const first = document.createElement('li');
-            first.append(treeButton('First page', () => showTreePage(side, list, parent, 0, sourceRoot)));
+            first.append(treeButton('First page', () => showTreePage(side, list, parent, 0, sourceRoot, scope)));
             list.prepend(first);
         }
     } catch (error) {
@@ -110,13 +112,14 @@ function treeButton(label, action) {
     return button;
 }
 
-function makeTreeNode(side, node, sourceRoot) {
+function makeTreeNode(side, node, sourceRoot, scope = '') {
     const item = document.createElement('li');
     item.dataset.id = node.id;
     const title = document.createElement('span');
     title.textContent = node.name + ' #' + node.id;
     item.append(title);
-    const root = sourceRoot || node.id;
+    const configured = connectionRoots().some(pair => pair.LocalRootID === node.id);
+    const root = configured ? node.id : sourceRoot;
     if (node.children) {
         const branch = document.createElement('ul');
         branch.hidden = true;
@@ -125,7 +128,7 @@ function makeTreeNode(side, node, sourceRoot) {
             expand.setAttribute('aria-expanded', String(!branch.hidden));
             expand.textContent = (branch.hidden ? 'Expand ' : 'Collapse ') + node.name;
             if (branch.hidden) branch.replaceChildren();
-            else await showTreePage(side, branch, node.id, 0, root);
+            else await showTreePage(side, branch, node.id, 0, root, scope);
         });
         expand.setAttribute('aria-expanded', 'false');
         item.prepend(expand, ' ');
@@ -149,9 +152,14 @@ function makeTreeNode(side, node, sourceRoot) {
         };
         item.prepend(box);
     }
+    if (side === 'local' && (node.children || node.type === 0 || node.type === 1)) {
+        const use = treeButton('Use as source', () => setDraftSource(node.id));
+        item.insertBefore(use, item.querySelector('ul'));
+    }
     if (side === 'remote' && (node.type === 0 || node.type === 1)) {
         const use = treeButton('Use as target', () => {
             chosenDestination = node.id;
+            byId('draft-destination').value = node.id;
             describeMapping();
         });
         item.insertBefore(use, item.querySelector('ul'));
@@ -163,24 +171,20 @@ async function findTreeObject(side) {
     const pane = byId(side + '-tree');
     const query = pane.querySelector('input[type=search]').value.trim().replace(/^#\s*/, '');
     if (!query) return;
-    if (!/^\d{1,9}$/.test(query)) {
-        const match = [...pane.querySelectorAll('li[data-id]')].find(item => item.firstElementChild && item.textContent.toLowerCase().includes(query.toLowerCase()));
-        pane.querySelectorAll('.match').forEach(item => item.classList.remove('match'));
-        if (match) {
-            match.classList.add('match');
-            match.scrollIntoView({block: 'nearest'});
-        }
-        updateTreeStatus(side, {}, match ? 'Found in loaded folders.' : 'No loaded folder matches. Search by ID to look outside the loaded folders.');
-        return;
-    }
+    if (!/^\d{1,9}$/.test(query)) return searchConnectionObjects(side, query);
     const generation = treeGeneration;
-    const result = await fetchTree(side, {id: query});
+    const result = await fetchTree(side, {id: query, scope: 'picker'});
     if (generation !== treeGeneration || pane.querySelector('input[type=search]').value.trim().replace(/^#\s*/, '') !== query) return;
-    let list = pane.querySelector('ul');
-    list.replaceChildren();
+    pane.querySelector('ul').replaceChildren();
+    renderObjectPath(side, result.nodes);
+    updateTreeStatus(side, result, result.nodes.length ? 'Object found.' : 'Object not found on the selected installation.');
+}
+
+function renderObjectPath(side, nodes) {
+    let list = byId(side + '-tree').querySelector('ul');
     let root = 0;
-    for (const node of result.nodes) {
-        const item = makeTreeNode(side, node, root);
+    for (const node of nodes) {
+        const item = makeTreeNode(side, node, root, 'picker');
         list.append(item);
         const branch = item.querySelector('ul');
         if (branch) {
@@ -190,10 +194,9 @@ async function findTreeObject(side) {
             expand.textContent = 'Collapse ' + node.name;
             list = branch;
         }
-        if (!root) root = node.id;
-        if (node.id === Number(query)) item.classList.add('match');
+        if (connectionRoots().some(pair => pair.LocalRootID === node.id)) root = node.id;
+        if (node === nodes.at(-1)) item.classList.add('match');
     }
-    updateTreeStatus(side, result, result.nodes.length ? 'Object found.' : 'Object not found within the configured roots.');
 }
 
 function describeMapping() {
@@ -234,11 +237,14 @@ for (const section of document.querySelectorAll('[data-tab]')) {
             if (button === section) button.setAttribute('aria-current', 'page');
             else button.removeAttribute('aria-current');
         }
+        if (currentTab === 'mapping') byId('mapping').append(byId('connection-controls'));
+        if (currentTab === 'connections') byId('manage-connections').append(byId('connection-controls'));
         await refresh();
     });
 }
 byId('tree-route').onchange = () => run(selectTreeRoute);
-byId('browse-remote').onclick = () => run(() => showTreePage('remote', byId('remote-tree').querySelector('ul')));
+byId('browse-remote').onclick = () => run(() => showTreePage('remote', byId('remote-tree').querySelector('ul'), 0, 0, 0, 'picker'));
+byId('browse-local').onclick = () => run(() => showTreePage('local', byId('local-tree').querySelector('ul'), 0, 0, 0, 'picker'));
 byId('stage-mapping').onclick = stageTreeMapping;
 for (const button of document.querySelectorAll('[data-find]')) {
     const side = button.dataset.find;
