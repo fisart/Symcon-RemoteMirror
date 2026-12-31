@@ -1,4 +1,4 @@
-# RemoteSync 1.19.1
+# RemoteSync 1.20.0
 
 RemoteSync mirrors IP-Symcon variables between installations. The same library contains the existing sender and the new RemoteSync Receiver companion. Upgrade the existing library on each participating installation. RemoteSync then creates and configures its receiver from the saved target, root and Secrets references.
 
@@ -13,6 +13,8 @@ Version 1.18.2 labels both `*.ipmagic.de` and `*.symcon.link` as IPMagic in the 
 Version 1.19.0 adds the connections from the shared Password Manager record `Symcon Systems Access Data` to the target wizard and the console's remote target list. A new target can refer to a system ID and its IPMagic or own-domain API endpoint. Existing targets retain their exact Password Manager key names, as does the local return key for reverse actions. The sender resolves the connection from Password Manager when it is used, so rotating the source password does not require resaving the RemoteSync target.
 
 Version 1.19.1 limits Add target to Symcon server connections. Edit target still offers saved Password Manager keys for existing configurations. After verifying a server, browse the remote object tree or look up a folder ID to select the receiver folder before a companion exists. The picker loads only the branch or ID requested.
+
+Version 1.20.0 opens branches inline in the receiver-folder explorer and retains loaded pages for the open picker. It prefetches one next page per visible expanded branch and reveals an object ID through its ancestor path. Only categories and instances can be selected as receiver folders.
 
 Version 1.16.1 restores the existing receiver RPC signature for tree browsing and idle checks. Name search uses a separate receiver operation.
 

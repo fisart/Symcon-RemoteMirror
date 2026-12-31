@@ -104,14 +104,29 @@ trait RemoteSyncAdministration
         foreach ([$parent, $after, $id] as $value) {
             if (!is_int($value) || $value < 0 || $value > 99999) throw new RuntimeException('Invalid receiver folder ID.');
         }
+        $describe = static function (int $child) use ($remote): array {
+            $object = $remote('IPS_GetObject', [$child]);
+            if (!is_array($object) || !is_int($object['ParentID'] ?? null) || !is_string($object['ObjectName'] ?? null)) {
+                throw new RuntimeException('Object metadata is unavailable.');
+            }
+            return ['id' => $child, 'parent' => $object['ParentID'], 'name' => substr($object['ObjectName'], 0, 256),
+                'children' => (bool) ($object['HasChildren'] ?? false),
+                'selectable' => in_array($object['ObjectType'] ?? null, [0, 1], true)];
+        };
         if ($id) {
-            $children = [$id];
-        } else {
-            $children = $remote('IPS_GetChildrenIDs', [$parent]);
-            if (!is_array($children)) throw new RuntimeException('The destination did not return a folder list.');
-            $children = array_filter($children, static fn($child): bool => is_int($child) && $child > $after && $child <= 99999);
-            sort($children, SORT_NUMERIC);
+            $path = [];
+            $ancestor = $id;
+            while ($ancestor && count($path) < 6 && hrtime(true) < $deadline) {
+                $path[] = $node = $describe($ancestor);
+                $ancestor = $node['parent'];
+            }
+            if (!$path) throw new RuntimeException('The destination took too long to locate this object. Try again.');
+            return ['path' => array_reverse($path), 'ancestor' => $ancestor];
         }
+        $children = $remote('IPS_GetChildrenIDs', [$parent]);
+        if (!is_array($children)) throw new RuntimeException('The destination did not return an object list.');
+        $children = array_filter($children, static fn($child): bool => is_int($child) && $child > $after && $child <= 99999);
+        sort($children, SORT_NUMERIC);
         $nodes = [];
         $cursor = 0;
         foreach ($children as $index => $child) {
@@ -119,11 +134,8 @@ trait RemoteSyncAdministration
                 if (!$cursor) throw new RuntimeException('The destination took too long to return folders. Try again.');
                 return ['nodes' => $nodes, 'next' => $cursor];
             }
-            $object = $remote('IPS_GetObject', [$child]);
             $cursor = $child;
-            if (!in_array($object['ObjectType'] ?? null, [0, 1], true)) continue;
-            $nodes[] = ['id' => $child, 'name' => substr((string) $object['ObjectName'], 0, 256),
-                'children' => (bool) $object['HasChildren']];
+            $nodes[] = $describe($child);
         }
         return ['nodes' => $nodes, 'next' => null];
     }

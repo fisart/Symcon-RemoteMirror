@@ -16,6 +16,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
             let config = {Properties:{SyncEnabled:true,LocalServerKey:'site',Roots:JSON.stringify([{TargetFolder:'Fixture',LocalRootID:10001,RemoteRootID:10001}]),Targets:JSON.stringify([{Name:'Fixture',RemoteKey:'fixture',RemoteScriptRootID:10002,RemoteSecretsID:10003}])},Attributes:{SyncListCache:JSON.stringify([row])}};
             let revision = 1;
             const gets = [];
+            const folderReads = [];
             let finishMesh;
             const meshReady = new Promise(resolve => {finishMesh = resolve;});
             await page.route('**/*', async route => {
@@ -25,11 +26,17 @@ const {chromium} = require(process.argv[2] || 'playwright');
                     const data=request.postDataJSON();assert.equal(data.csrf,'fixture');
                     if (data.action === 'target-folders') {
                         gets.push('receiver-folders');
+                        folderReads.push(data);
                         assert.equal(data.key, selectedKey);
                         assert.equal(data.ticket, 'fixture-folder-ticket');
-                        const root = {id:10001,name:'Test categories',children:true};
-                        const folder = {id:10002,name:'Receivers',children:false};
-                        return route.fulfill({json:{ok:true,message:{nodes:data.parent || data.object ? [folder] : [root],next:null}}});
+                        const root = {id:10001,parent:0,name:'Test categories',children:true,selectable:true};
+                        const folder = {id:10002,parent:10001,name:'Receivers',children:false,selectable:true};
+                        const variable = {id:10003,parent:10001,name:'Sensor',children:false,selectable:false};
+                        const later = {id:11000,parent:0,name:'Another root',children:false,selectable:true};
+                        const result = data.object ? {path:[root,folder],ancestor:0} :
+                            data.parent ? {nodes:[folder,variable],next:null} : data.after ? {nodes:[later],next:null} :
+                                {nodes:[root],next:10001};
+                        return route.fulfill({json:{ok:true,message:result}});
                     }
                     if (data.action === 'discover-target') {
                         gets.push('discover:' + data.key);
@@ -45,7 +52,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 }
                 const action = url.searchParams.get('action');
                 if (action) gets.push(action);
-                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.19.1',capture:config.Properties.SyncEnabled,
+                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.20.0',capture:config.Properties.SyncEnabled,
                     csrf:'fixture',portal:'/hook/alarm_portal_10',connections:[{folder:'Fixture',receiver:45678,type:'Own domain',
                         endpoint:'https://example.test/api/',roots:1,activeSelections:1,lastDelivery:1798588800,lastReceiverCheck:{at:1798588860,status:'reachable'}}],idleCheckInterval:60,
                     sender:{name:'Test sender',instance:'Fixture',id:321}}});
@@ -91,7 +98,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 return route.fulfill({contentType:'text/html',body:html.replace('__TREE_SCRIPT__',()=>script).replace('__DASHBOARD_STYLE__',()=>css)});
             });
             await page.goto('https://remote.test/hook/remote_sync_321');
-            await page.getByText('Version 1.19.1 · Capture enabled').waitFor();checks++;
+            await page.getByText('Version 1.20.0 · Capture enabled').waitFor();checks++;
             assert.deepEqual(gets,['summary']);checks++;
             assert.equal(await page.getByRole('link',{name:'Main Portal'}).getAttribute('href'),'/hook/alarm_portal_10');checks++;
             assert.ok((await page.locator('.inventory thead').innerText()).includes('Last acknowledged delivery'));checks++;
@@ -127,13 +134,35 @@ const {chromium} = require(process.argv[2] || 'playwright');
             await page.getByRole('button',{name:'Continue',exact:true}).click();
             await page.getByText('Browse the remote tree or enter the receiver folder ID.').waitFor();checks++;
             assert.equal(gets.includes('receiver-folders'),false);checks++;
+            const prefetch = page.waitForResponse(response => response.request().method()==='POST' &&
+                response.request().postDataJSON().action==='target-folders' && response.request().postDataJSON().after===10001);
             await page.getByRole('button',{name:'Browse remote object tree'}).click();
-            await page.getByRole('button',{name:'Open Test categories'}).click();
-            await page.getByRole('button',{name:'Use Receivers #10002 as receiver folder'}).click();
-            assert.equal(await page.locator('#target-script').inputValue(),'10002');checks++;
+            await page.getByRole('button',{name:'Expand Test categories'}).waitFor();
+            assert.equal(folderReads.some(r=>r.parent===10001),false);checks++;
+            await prefetch;
+            assert.equal(await page.getByText('Another root #11000',{exact:true}).count(),0);checks++;
+            await page.getByRole('button',{name:'Show more objects',exact:true}).click();
+            await page.getByText('Another root #11000',{exact:true}).waitFor();checks++;
+            assert.equal(folderReads.filter(r=>r.after===10001).length,1);checks++;
+            await page.getByRole('button',{name:'Expand Test categories'}).click();
+            await page.getByText('Sensor #10003',{exact:true}).waitFor();checks++;
+            assert.equal(await page.getByRole('button',{name:'Use Sensor #10003 as receiver folder'}).count(),0);checks++;
+            await page.getByRole('button',{name:'Collapse Test categories'}).click();
+            await page.getByRole('button',{name:'Expand Test categories'}).click();
+            await page.getByRole('button',{name:'Use Receivers #10002 as receiver folder'}).waitFor();
+            assert.equal(folderReads.filter(r=>r.parent===10001).length,1);checks++;
+            await page.getByRole('button',{name:'Refresh Test categories',exact:true}).click();
+            await page.getByRole('button',{name:'Use Receivers #10002 as receiver folder'}).waitFor();
+            assert.equal(folderReads.filter(r=>r.parent===10001).length,2);checks++;
+            assert.equal(await page.getByText('Another root #11000',{exact:true}).count(),1);checks++;
+            await page.getByRole('button',{name:'Collapse Test categories'}).click();
             await page.locator('#wizard-folder-id').fill('#10002');
             await page.getByRole('button',{name:'Find folder',exact:true}).click();
-            await page.getByRole('button',{name:'Use Receivers #10002 as receiver folder'}).waitFor();checks++;
+            await page.locator('[data-folder-id="10002"] .match').waitFor();checks++;
+            assert.equal(await page.getByRole('button',{name:'Collapse Test categories'}).getAttribute('aria-expanded'),'true');checks++;
+            await page.getByRole('button',{name:'Use Receivers #10002 as receiver folder'}).click();
+            assert.equal(await page.locator('#target-script').inputValue(),'10002');checks++;
+            await page.getByText('Selected receiver folder: Test categories / Receivers (#10002).',{exact:true}).waitFor();checks++;
             assert.ok((await page.locator('#wizard-server').textContent()).includes(useDirectory ? 'Own domain' : 'IPMagic'));checks++;
             await page.getByLabel('Configure Password Manager for reverse actions').check();
             assert.equal(await page.getByLabel('Remote Secrets ID',{exact:true}).inputValue(),'10003');checks++;
@@ -177,7 +206,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
             assert.equal(await page.locator('#events li').count(),1);checks++;
             await page.getByRole('button',{name:'Administration',exact:true}).click();
             await page.getByRole('button',{name:'Pause capture'}).click();
-            await page.getByText('Version 1.19.1 · Capture paused').waitFor();checks++;
+            await page.getByText('Version 1.20.0 · Capture paused').waitFor();checks++;
             await page.getByRole('button',{name:'Connections',exact:true}).click();
             await page.getByRole('button',{name:'Review changes'}).click();
             await page.getByRole('button',{name:'Apply changes'}).click();

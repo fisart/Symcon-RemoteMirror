@@ -394,15 +394,18 @@ require __DIR__ . '/bootstrap.php';
     $folderMetadata = static function (string $method, array $params) use (&$folderCalls) {
         $folderCalls[] = [$method, $params];
         if ($method === 'IPS_GetChildrenIDs') return range(11000,11008);
-        return ['ObjectName'=>'Object ' . $params[0], 'ObjectType'=>$params[0] === 11000 ? 2 : 0, 'HasChildren'=>true];
+        return ['ObjectName'=>'Object ' . $params[0], 'ObjectType'=>$params[0] === 11000 ? 2 : 0,
+            'ParentID'=>$params[0] === 11008 ? 10001 : 0, 'HasChildren'=>true];
     };
     $folderPage = invoke($m, 'wizardTargetFolders', $folderMetadata, ['parent'=>10001], hrtime(true)+2_000_000_000);
-    check(count($folderCalls) === 7 && $folderPage['next'] === 11005 && count($folderPage['nodes']) === 5
-        && $folderPage['nodes'][0]['id'] === 11001, 'A folder page bounds metadata calls, filters variables and advances the cursor.');
+    check(count($folderCalls) === 7 && $folderPage['next'] === 11005 && count($folderPage['nodes']) === 6
+        && !$folderPage['nodes'][0]['selectable'] && $folderPage['nodes'][1]['selectable'],
+        'A folder page bounds metadata calls and lists non-folder objects without letting them be selected.');
     $folderCalls = [];
     $folderLookup = invoke($m, 'wizardTargetFolders', $folderMetadata, ['object'=>11008], hrtime(true)+2_000_000_000);
-    check($folderCalls === [['IPS_GetObject',[11008]]] && $folderLookup['nodes'][0]['id'] === 11008,
-        'Direct receiver-folder lookup uses one object metadata call.');
+    check($folderCalls === [['IPS_GetObject',[11008]],['IPS_GetObject',[10001]]]
+        && array_column($folderLookup['path'], 'id') === [10001,11008] && $folderLookup['ancestor'] === 0,
+        'Object ID lookup returns the ancestor path using only exact object metadata calls.');
     $_SERVER['HTTP_COOKIE']='__Host-SECB_43='.$editor.'; __Host-SECBP_43='.$portal;
     check(invoke($m,'sessionFingerprint',43)===$portal,'Portal session takes priority over editor session.');
     $_SERVER['HTTP_COOKIE']='__Host-SECB_43='.$editor;

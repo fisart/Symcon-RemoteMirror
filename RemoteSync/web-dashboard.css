@@ -123,6 +123,8 @@ dialog::backdrop {background:#10292375}
 .tree li {margin:.25rem 0;overflow-wrap:anywhere}
 .tree button {min-height:28px;padding:3px 7px}
 .tree .match {background:var(--sand)}
+.receiver-folder-row {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.receiver-folder-row span {min-width:0;overflow-wrap:anywhere}
 .scroll {overflow:auto;max-width:100%}
 table {width:100%;border-collapse:collapse;text-align:left;font-size:13px}
 th,td {padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
