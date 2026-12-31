@@ -238,7 +238,7 @@ function loadFolderPage(tree, parent, background = false) {
             const page = await api('target-folders', {key:tree.connection.key, ticket:tree.connection.treeTicket,
                 parent, after:branch.next});
             if (!folderExplorerOpen(tree) || tree.branches.get(parent) !== branch) return;
-            branch.nodes.push(...page.nodes);
+            branch.nodes.push(...page.nodes.filter(node => node.selectable));
             branch.next = page.next;
             branch.loaded = true;
             branch.prefetchFailed = false;
@@ -270,9 +270,11 @@ function renderFolderExplorer(tree) {
         for (const node of nodes) {
             const row = element('li');
             row.dataset.folderId = node.id;
-            const title = element('span', node.name + ' #' + node.id);
+            const title = element('span', node.name);
             if (tree.match === node.id) title.classList.add('match');
             const line = element('div', null, 'receiver-folder-row');
+            const selected = Number(byId('target-script').value) === node.id;
+            line.classList.toggle('selected', selected);
             row.append(line);
             const branchPath = [...path, node.name];
             if (node.children) {
@@ -284,6 +286,7 @@ function renderFolderExplorer(tree) {
                     scheduleFolderPrefetch(tree);
                 });
                 toggle.id = 'receiver-expand-' + node.id;
+                toggle.className = 'receiver-folder-toggle';
                 toggle.setAttribute('aria-label', (child.expanded ? 'Collapse ' : 'Expand ') + node.name);
                 toggle.setAttribute('aria-expanded', String(child.expanded));
                 line.append(toggle);
@@ -292,30 +295,35 @@ function renderFolderExplorer(tree) {
                     fill(children, node.id, branchPath);
                     row.append(children);
                 }
+            } else {
+                line.append(element('span'));
             }
-            line.append(title);
-            if (node.selectable) {
-                const choose = treeButton('Use this folder', () => {
-                    byId('target-script').value = node.id;
-                    byId('wizard-folder-hint').textContent = 'Selected receiver folder: ' + branchPath.join(' / ') + ' (#' + node.id + ').';
-                    byId('target-script').focus();
-                });
-                choose.setAttribute('aria-label', 'Use ' + node.name + ' #' + node.id + ' as receiver folder');
-                line.append(choose);
-            }
+            const choose = treeButton('', () => {
+                byId('target-script').value = node.id;
+                byId('wizard-folder-hint').textContent = 'Selected receiver folder: ' + branchPath.join(' / ') + '.';
+                renderFolderExplorer(tree);
+            });
+            choose.id = 'receiver-select-' + node.id;
+            choose.className = 'receiver-folder-choice';
+            choose.setAttribute('aria-pressed', String(selected));
+            const icon = element('span', null, 'receiver-folder-icon' + (node.type === 1 ? ' instance' : ''));
+            icon.setAttribute('aria-hidden', 'true');
+            choose.append(icon, title);
+            line.append(choose, element('span', '#' + node.id, 'receiver-object-id'));
             list.append(row);
         }
-        if (!nodes.length && branch.loaded && !branch.next && !branch.buffered) list.append(element('li', 'No objects in this branch.', 'hint'));
+        if (!nodes.length && branch.loaded && !branch.next && !branch.buffered) {
+            list.append(element('li', 'No eligible receiver folders.', 'hint receiver-branch-controls'));
+        }
+        const controls = element('li', null, 'receiver-branch-controls');
         if (branch.waiting && branch.showOnLoad) list.append(element('li', 'Loading remote objects…', 'hint'));
         else if (!branch.loaded || branch.next || branch.buffered) {
-            const more = treeButton(branch.loaded ? 'Show more objects' : 'Load children', () => loadFolderPage(tree, parent));
+            const more = treeButton(branch.loaded ? 'Show more folders' : 'Load children', () => loadFolderPage(tree, parent));
             more.id = 'receiver-more-' + parent;
-            const row = element('li');
-            row.append(more);
-            list.append(row);
+            controls.append(more);
         }
         if (branch.loaded && !branch.waiting) {
-            const refresh = treeButton('Refresh branch', () => {
+            const refresh = treeButton('↻', () => {
                 if (wizardPending) return;
                 tree.branches.delete(parent);
                 folderBranch(tree, parent).expanded = true;
@@ -324,11 +332,12 @@ function renderFolderExplorer(tree) {
                 loadFolderPage(tree, parent);
             });
             refresh.id = 'receiver-refresh-' + parent;
-            refresh.setAttribute('aria-label', 'Refresh ' + (path.at(-1) || 'top level'));
-            const row = element('li');
-            row.append(refresh);
-            list.append(row);
+            const refreshLabel = 'Refresh ' + (path.at(-1) || 'top level');
+            refresh.setAttribute('aria-label', refreshLabel);
+            refresh.title = refreshLabel;
+            controls.append(refresh);
         }
+        if (controls.children.length) list.append(controls);
     };
     root.replaceChildren();
     fill(root, 0, []);
@@ -352,12 +361,16 @@ function revealFolderObject(tree, object) {
         }
         if (!folderExplorerOpen(tree)) return;
         if (ancestor) throw Error('The object path could not be resolved.');
-        tree.revealed = path;
+        if (!path.at(-1).selectable) throw Error('That object is not an eligible receiver folder.');
+        tree.revealed = [];
+        for (const node of path.filter(candidate => candidate.selectable)) {
+            tree.revealed.push({...node, parent:tree.revealed.at(-1)?.id ?? 0});
+        }
         tree.match = object;
-        for (const node of path.slice(0,-1)) folderBranch(tree, node.id).expanded = true;
+        for (const node of tree.revealed.slice(0,-1)) folderBranch(tree, node.id).expanded = true;
         renderFolderExplorer(tree);
         byId('wizard-folder-list').querySelector('[data-folder-id="' + object + '"] .match')?.scrollIntoView({block:'nearest'});
-        status.textContent = path.map(node => node.name).join(' / ') + ' (#' + object + ')';
+        status.textContent = tree.revealed.map(node => node.name).join(' / ');
     }).finally(() => {
         if (folderExplorerOpen(tree)) find.disabled = false;
     });
@@ -695,6 +708,9 @@ byId('wizard-find-folder').onclick = () => {
         return;
     }
     if (folderExplorer) revealFolderObject(folderExplorer, Number(query));
+};
+byId('wizard-show-object-ids').onchange = event => {
+    byId('wizard-folder-list').classList.toggle('show-object-ids', event.target.checked);
 };
 byId('wizard-folder-id').onkeydown = event => {
     if (event.key !== 'Enter') return;

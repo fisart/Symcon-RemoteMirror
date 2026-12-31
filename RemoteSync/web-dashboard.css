@@ -123,8 +123,24 @@ dialog::backdrop {background:#10292375}
 .tree li {margin:.25rem 0;overflow-wrap:anywhere}
 .tree button {min-height:28px;padding:3px 7px}
 .tree .match {background:var(--sand)}
-.receiver-folder-row {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-.receiver-folder-row span {min-width:0;overflow-wrap:anywhere}
+#wizard-folder-list {padding-inline-start:0}
+#wizard-folder-list li {margin:1px 0}
+#wizard-folder-list li > ul {padding-inline-start:13px;margin-inline-start:11px;border-inline-start:1px dashed var(--line)}
+.receiver-folder-row {display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;border-radius:5px}
+.receiver-folder-row:hover {background:#edf5f3}
+.receiver-folder-row.selected {background:#d9eee8;box-shadow:inset 3px 0 var(--green)}
+.receiver-folder-row button {background:transparent;border:0;border-radius:4px;margin:0;min-height:26px}
+.receiver-folder-row .receiver-folder-toggle {padding:0;color:var(--muted)}
+.receiver-folder-row .receiver-folder-choice {display:flex;justify-content:flex-start;gap:7px;text-align:start;min-width:0;padding:2px 4px}
+.receiver-folder-choice span {overflow-wrap:anywhere}
+.receiver-folder-choice .receiver-folder-icon {position:relative;flex:none;width:14px;height:9px;border:1px solid #a87833;border-radius:2px;background:#f5d592}
+.receiver-folder-icon::before {content:'';position:absolute;top:-4px;left:0;width:6px;height:3px;border:1px solid #a87833;border-bottom:0;border-radius:2px 2px 0 0;background:#f5d592}
+.receiver-folder-choice .receiver-folder-icon.instance {height:12px;border-color:#607f8e;background:#d0e3ee}
+.receiver-folder-icon.instance::before {top:3px;left:2px;width:6px;height:1px;border:0;background:#607f8e}
+.receiver-object-id {display:none;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;padding-inline:6px}
+.show-object-ids .receiver-object-id {display:inline}
+.receiver-branch-controls {padding-inline-start:24px}
+.receiver-branch-controls button {border:0;background:transparent;min-height:24px;font-size:11px;color:var(--muted)}
 .scroll {overflow:auto;max-width:100%}
 table {width:100%;border-collapse:collapse;text-align:left;font-size:13px}
 th,td {padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
