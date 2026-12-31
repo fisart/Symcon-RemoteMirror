@@ -112,6 +112,7 @@
       </section>
       <section id="wizard-step-4" hidden>
         <label>Filter variables <input id="wizard-route-variable-search" type="search" placeholder="Name or object ID"></label>
+        <label><input id="wizard-variable-object-ids" type="checkbox"> Show object IDs</label>
         <p id="wizard-route-variable-count" role="status"></p>
         <div id="wizard-route-variables" class="wizard-route-variables"></div>
         <div class="actions"><button id="wizard-route-previous" type="button">Previous page</button><button id="wizard-route-next" type="button">Next page</button></div>
@@ -119,7 +120,10 @@
       <section id="wizard-step-5" hidden>
         <dl id="wizard-route-summary" class="metrics"></dl>
         <p id="wizard-route-readiness" role="status"></p>
-        <ul id="wizard-route-blockers"></ul>
+        <table id="wizard-route-issues" aria-label="Route save blockers" hidden>
+          <thead><tr><th scope="col">Problem</th><th scope="col">What to do</th></tr></thead>
+          <tbody id="wizard-route-blockers"></tbody>
+        </table>
         <button id="wizard-route-recheck" type="button">Check again</button>
       </section>
       <p id="wizard-feedback" class="feedback" role="status"></p>

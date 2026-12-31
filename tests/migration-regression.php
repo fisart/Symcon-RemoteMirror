@@ -445,8 +445,11 @@ require __DIR__ . '/bootstrap.php';
     check(http_response_code()===401 && !str_contains($denied,'"csrf"'),'Backend authorization remains mandatory.');
 
     $m = fresh();
-    connectPeer(static function ($method, $args) {
+    $mappingSupported = false;
+    connectPeer(static function ($method, $args) use (&$mappingSupported) {
         if ($method === 'IPS_GetName') return IPS_GetName(...$args);
+        if ($method === 'IPS_GetFunctionListByModuleID') return $mappingSupported ? ['RSR_ValidateMappingPaths'] : ['RSR_Receive'];
+        if ($method === 'IPS_GetObject' && $args[0] === 13198) throw new RuntimeException('Object missing.', -32603);
         if ($method === 'RSR_ValidateMappingPaths') return $GLOBALS['modules'][$args[0]]->ValidateMappingPaths($args[1], $args[2]);
         return null;
     });
@@ -456,8 +459,16 @@ require __DIR__ . '/bootstrap.php';
         'revision'=>hash('sha256',$m->ExportConfig())];
     $draft['ticket'] = invoke($m,'wizardFolderTicket',42,'remote','https://remote.invalid/api/',$draft['csrf']);
     $stale = invoke($m,'routeWizard',array_replace($draft,['revision'=>'stale']),false);
-    check(count($stale['blockers']) === 1 && str_contains($stale['blockers'][0],'configuration changed'),
+    check(count($stale['blockers']) === 1 && str_contains($stale['blockers'][0]['problem'],'configuration changed'),
         'The route review identifies a concurrent configuration change.');
+    $missing = invoke($m,'routeWizard',array_replace($draft,['destination'=>13198]),false);
+    check(str_contains($missing['blockers'][0]['problem'],'Destination folder #13198') &&
+        str_contains($missing['blockers'][0]['action'],'Folder pair'), 'An unavailable destination folder is identified with a recovery step.');
+    $unsupported = invoke($m,'routeWizard',$draft,true);
+    check(str_contains($unsupported['blockers'][0]['problem'],'does not support mapping validation') &&
+        str_contains($unsupported['blockers'][0]['action'],'Symcon Module Control') &&
+        !IPS_GetInstanceListByModuleID(RECEIVER_GUID), 'An older receiver library blocks apply before creating an instance.');
+    $mappingSupported = true;
     $review = invoke($m,'routeWizard',$draft,false);
     check(!$review['blockers'] && $review['capture'] && count(IPS_GetInstanceListByModuleID(RECEIVER_GUID))===0,
         'Review exposes capture state and performs no receiver creation.');
