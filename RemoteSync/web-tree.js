@@ -1,10 +1,12 @@
 const treeCache = new Map();
+const treeReads = new Map();
 let treeGeneration = 0;
 let treeRequests = new AbortController();
 let chosenSource = 0;
 let chosenDestination = 0;
 const chosenVariables = new Map();
 let savedConfiguration;
+let treePrefetch;
 
 async function read(action, parameters = {}, signal) {
     const query = new URLSearchParams({action, ...parameters});
@@ -75,11 +77,19 @@ async function fetchTree(side, parameters = {}) {
     const key = JSON.stringify(query);
     const cached = treeCache.get(key);
     if (cached && Date.now() - cached.at < 30000) return cached.value;
-    const result = await read('tree', query, treeRequests.signal);
-    if (!result.unavailable && !result.staleSince) {
-        if (treeCache.size >= 100) treeCache.delete(treeCache.keys().next().value);
-        treeCache.set(key, {at: Date.now(), value: result});
-    }
+    const signal = treeRequests.signal;
+    const pending = treeReads.get(key);
+    if (pending?.signal === signal) return pending.result;
+    const result = read('tree', query, signal).then(data => {
+        if (!signal.aborted && !data.unavailable && !data.staleSince) {
+            if (treeCache.size >= 100) treeCache.delete(treeCache.keys().next().value);
+            treeCache.set(key, {at: Date.now(), value: data});
+        }
+        return data;
+    }).finally(() => {
+        if (treeReads.get(key)?.result === result) treeReads.delete(key);
+    });
+    treeReads.set(key, {signal, result});
     return result;
 }
 
@@ -94,17 +104,29 @@ async function showTreePage(side, list, parent = 0, after = 0, sourceRoot = 0, s
     try {
         const result = await fetchTree(side, {parent, after, scope});
         if (generation !== treeGeneration || !list.isConnected) return;
-        list.replaceChildren(...result.nodes.map(node => makeTreeNode(side, node, sourceRoot, scope)));
-        updateTreeStatus(side, result, result.nodes.length ? '' : 'No objects in this branch.');
-        if (result.next) {
-            const next = document.createElement('li');
-            next.append(treeButton('Next page', () => showTreePage(side, list, parent, result.next, sourceRoot, scope)));
-            list.append(next);
-        }
+        const nodes = result.nodes.filter(node => node.type === 0 || node.type === 1 ||
+            (side === 'local' && sourceRoot && node.type === 2)).map(node => makeTreeNode(side, node, sourceRoot, scope));
         if (after) {
-            const first = document.createElement('li');
-            first.append(treeButton('First page', () => showTreePage(side, list, parent, 0, sourceRoot, scope)));
-            list.prepend(first);
+            list.querySelector(':scope > .receiver-branch-controls')?.remove();
+            list.append(...nodes);
+        } else list.replaceChildren(...nodes);
+        list.dataset.loaded = 'true';
+        updateTreeStatus(side, result, nodes.length ? '' : 'No eligible objects in this page.');
+        if (result.next) {
+            const next = element('li', null, 'receiver-branch-controls');
+            const more = treeButton('Show more folders', async () => {
+                more.disabled = true;
+                try { await showTreePage(side, list, parent, result.next, sourceRoot, scope); }
+                finally { more.disabled = false; }
+            });
+            next.append(more);
+            list.append(next);
+            clearTimeout(treePrefetch);
+            treePrefetch = setTimeout(() => {
+                if (generation === treeGeneration && next.getClientRects().length && !document.hidden) {
+                    fetchTree(side, {parent, after:result.next, scope}).catch(() => {});
+                }
+            }, 650);
         }
     } catch (error) {
         if (generation === treeGeneration) updateTreeStatus(side, {}, error.message);
@@ -119,28 +141,40 @@ function treeButton(label, action) {
     return button;
 }
 
+function explorerFolderLabel(node, label) {
+    const icon = element('span', null, 'receiver-folder-icon' + (node.type === 1 ? ' instance' : ''));
+    icon.setAttribute('aria-hidden', 'true');
+    label.classList.add('receiver-folder-choice');
+    label.prepend(icon);
+    return label;
+}
+
 function makeTreeNode(side, node, sourceRoot, scope = '') {
     const item = document.createElement('li');
     item.dataset.id = node.id;
-    const title = document.createElement('span');
-    title.textContent = node.name + ' #' + node.id;
-    item.append(title);
+    const line = element('div', null, 'receiver-folder-row');
+    const field = byId(side === 'local' ? 'draft-source' : 'draft-destination');
+    line.classList.toggle('selected', Number(field.value) === node.id);
+    item.append(line);
     const configured = connectionRoots().some(pair => pair.LocalRootID === node.id);
     const root = configured ? node.id : sourceRoot;
     if (node.children) {
         const branch = document.createElement('ul');
         branch.hidden = true;
-        const expand = treeButton('Expand ' + node.name, async () => {
+        const expand = treeButton('▸', async () => {
             branch.hidden = !branch.hidden;
             expand.setAttribute('aria-expanded', String(!branch.hidden));
-            expand.textContent = (branch.hidden ? 'Expand ' : 'Collapse ') + node.name;
-            if (branch.hidden) branch.replaceChildren();
-            else await showTreePage(side, branch, node.id, 0, root, scope);
+            expand.textContent = branch.hidden ? '▸' : '▾';
+            expand.setAttribute('aria-label', (branch.hidden ? 'Expand ' : 'Collapse ') + node.name);
+            if (!branch.hidden && !branch.dataset.loaded) await showTreePage(side, branch, node.id, 0, root, scope);
         });
+        expand.className = 'receiver-folder-toggle';
+        expand.setAttribute('aria-label', 'Expand ' + node.name);
         expand.setAttribute('aria-expanded', 'false');
-        item.prepend(expand, ' ');
+        line.append(expand);
         item.append(branch);
-    }
+    } else line.append(element('span'));
+    const title = element('span', node.name);
     if (side === 'local' && node.type === 2 && sourceRoot) {
         const box = document.createElement('input');
         box.type = 'checkbox';
@@ -157,21 +191,104 @@ function makeTreeNode(side, node, sourceRoot, scope = '') {
             chosenSource = chosenVariables.size ? root : 0;
             describeMapping();
         };
-        item.prepend(box);
+        const variable = element('label');
+        variable.append(box, title);
+        line.append(variable);
+    } else if (node.type === 0 || node.type === 1) {
+        const select = treeButton(node.name, () => selectExplorerFolder(side, node.id));
+        line.append(explorerFolderLabel(node, select));
+    } else {
+        line.append(title);
     }
-    if (side === 'local' && (node.children || node.type === 0 || node.type === 1)) {
-        const use = treeButton('Use as source', () => setDraftSource(node.id));
-        item.insertBefore(use, item.querySelector('ul'));
-    }
-    if (side === 'remote' && (node.type === 0 || node.type === 1)) {
-        const use = treeButton('Use as target', () => {
-            chosenDestination = node.id;
-            byId('draft-destination').value = node.id;
-            describeMapping();
-        });
-        item.insertBefore(use, item.querySelector('ul'));
-    }
+    line.append(element('span', '#' + node.id, 'receiver-object-id'));
     return item;
+}
+
+function selectExplorerFolder(side, id) {
+    if (side === 'local') setDraftSource(id);
+    else {
+        chosenDestination = id;
+        byId('draft-destination').value = id;
+        describeMapping();
+    }
+    const pane = byId(side + '-tree');
+    pane.querySelectorAll('li[data-id] > .receiver-folder-row').forEach(row => {
+        row.classList.toggle('selected', Number(row.parentElement.dataset.id) === id);
+    });
+}
+
+function writeExplorerFolder(parent, name, connection) {
+    return connection ? api('create-target-folder', {parent, name, key:connection.key, ticket:connection.treeTicket}) :
+        api('create-local-source-folder', {parent, name});
+}
+
+function mountSavedRouteFolderForm(side) {
+    const pane = byId(side + '-tree');
+    const field = byId(side === 'local' ? 'draft-source' : 'draft-destination');
+    const list = pane.querySelector('ul');
+    const fields = byId('saved-folder-create-template').content.cloneNode(true);
+    const toggle = fields.querySelector('button');
+    const form = fields.querySelector('form');
+    const input = form.querySelector('input');
+    const parent = form.querySelector('select');
+    const submit = form.querySelector('button');
+    const local = side === 'local';
+    submit.textContent = local ? 'Create on this server' : 'Create on remote server';
+    toggle.onclick = () => {
+        form.hidden = !form.hidden;
+        toggle.setAttribute('aria-expanded', String(!form.hidden));
+        if (form.hidden) return;
+        parent.replaceChildren(new Option('Top level', '0'));
+        if (Number(field.value) > 0) {
+            const label = list.querySelector('li[data-id="' + Number(field.value) + '"] .receiver-folder-choice')?.textContent;
+            parent.append(new Option(label || 'Folder #' + field.value, field.value));
+            parent.value = field.value;
+        }
+        input.value = '';
+        input.focus();
+    };
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        const generation = treeGeneration;
+        const name = input.value.trim();
+        if (!name) return updateTreeStatus(side, {}, 'Enter a folder name.');
+        const parentID = Number(parent.value);
+        submit.disabled = true;
+        try {
+            let connection;
+            if (!local) {
+                const folder = byId('tree-route').value;
+                const saved = JSON.parse(savedConfiguration.Properties.Targets).find(target => target.Name === folder);
+                const target = connectionTargets().find(target => target.Name === folder);
+                if (!saved || JSON.stringify(saved) !== JSON.stringify(target)) {
+                    throw Error('Save this connection before creating a folder on the remote server.');
+                }
+                const verified = await api('discover-target', {key:saved.RemoteKey});
+                const endpoint = status.connections.find(route => route.folder === folder)?.endpoint;
+                if (endpoint && verified.endpoint !== endpoint) throw Error('The remote server address changed. Verify the saved connection first.');
+                connection = {...verified,key:saved.RemoteKey};
+            }
+            if (generation !== treeGeneration) return;
+            const created = await writeExplorerFolder(parentID, name, connection);
+            if (generation !== treeGeneration) return;
+            selectExplorerFolder(side, created.id);
+            form.hidden = true;
+            toggle.setAttribute('aria-expanded', 'false');
+            treeCache.clear();
+            const result = await fetchTree(side, {id:created.id, scope:'picker'});
+            if (generation !== treeGeneration) return;
+            list.replaceChildren();
+            renderObjectPath(side, result.nodes);
+            updateTreeStatus(side, result, 'Created and selected ' + created.name + '.');
+        } catch (error) {
+            if (generation === treeGeneration) updateTreeStatus(side, {}, error.message);
+        } finally {
+            submit.disabled = false;
+        }
+    };
+    pane.insertBefore(fields, pane.querySelector('[role=status]'));
+    pane.querySelector('[data-folder-ids]').onchange = event => list.classList.toggle('show-object-ids', event.target.checked);
 }
 
 async function findTreeObject(side) {
@@ -198,7 +315,8 @@ function renderObjectPath(side, nodes) {
             branch.hidden = false;
             const expand = item.querySelector('[aria-expanded]');
             expand.setAttribute('aria-expanded', 'true');
-            expand.textContent = 'Collapse ' + node.name;
+            expand.textContent = '▾';
+            expand.setAttribute('aria-label', 'Collapse ' + node.name);
             list = branch;
         }
         if (connectionRoots().some(pair => pair.LocalRootID === node.id)) root = node.id;
@@ -243,6 +361,7 @@ byId('browse-local').onclick = () => run(() => showTreePage('local', byId('local
 byId('stage-mapping').onclick = stageTreeMapping;
 for (const button of document.querySelectorAll('[data-find]')) {
     const side = button.dataset.find;
+    mountSavedRouteFolderForm(side);
     button.onclick = () => run(() => findTreeObject(side));
     byId(side + '-tree').querySelector('input[type=search]').onkeydown = event => {
         if (event.key === 'Enter') button.click();

@@ -17,6 +17,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
             let revision = 1;
             let newRouteBlocked = true;
             let newRouteApplies = 0;
+            let receiverCheck = null;
             const gets = [];
             const folderReads = [];
             let finishMesh;
@@ -33,7 +34,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                         return route.fulfill({json:{ok:true,message:{id:12001,parent:data.parent,name:data.name}}});
                     }
                     if (data.action === 'create-target-folder') {
-                        assert.equal(data.key, selectedKey);
+                        assert.ok(data.key === selectedKey || (data.key === 'fixture' && data.name === 'New destination'));
                         assert.equal(data.ticket,'fixture-folder-ticket');
                         const destination = data.name === 'New destination';
                         assert.equal(data.parent,destination ? 10001 : 10002);
@@ -60,6 +61,8 @@ const {chromium} = require(process.argv[2] || 'playwright');
                     }
                     if (data.action === 'discover-target') {
                         gets.push('discover:' + data.key);
+                        if (data.key === 'fixture' && !('folder' in data)) return route.fulfill({json:{ok:true,message:{
+                            server:'Destination',endpoint:'https://example.test/api/',treeTicket:'fixture-folder-ticket'}}});
                         assert.ok(data.key === selectedKey || (useDirectory && data.key === '@symcon/HER-PROD/domain'));
                         const type = useDirectory ? 'Own domain' : 'IPMagic';
                         const endpoint = useDirectory ? 'https://her-test.example.com:46910/api/' : 'https://fixture.ipmagic.de/api/';
@@ -74,17 +77,16 @@ const {chromium} = require(process.argv[2] || 'playwright');
                     if (data.action === 'apply-new-route') {
                         newRouteApplies++;
                         assert.equal(data.revision,String(revision));
-                        assert.equal(data.pause,true);
+                        assert.equal(data.pause,undefined);
                         assert.equal(data.key,selectedKey);
                         assert.equal(data.folder,10002);
                         assert.equal(data.source,12001);
                         assert.equal(data.destination,12002);
                         assert.deepEqual(data.variables,[20001]);
-                        config.Properties.SyncEnabled=false;
                         config.Properties.Targets = JSON.stringify([...JSON.parse(config.Properties.Targets),
                             {Name:data.name,RemoteKey:data.key,RemoteScriptRootID:data.folder,RemoteSecretsID:0}]);
                         revision++;
-                        return route.fulfill({json:{ok:true,message:{name:data.name,receiver:45679}}});
+                        return route.fulfill({json:{ok:true,message:{name:data.name,receiver:45679,capture:config.Properties.SyncEnabled}}});
                     }
                     if(data.action==='pause'){config.Properties.SyncEnabled=false;revision++;}
                     if(data.action==='save'){assert.equal(data.revision,String(revision));config=data.config;revision++;}
@@ -92,9 +94,12 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 }
                 const action = url.searchParams.get('action');
                 if (action) gets.push(action);
-                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.23.1',capture:config.Properties.SyncEnabled,
-                    csrf:'fixture',portal:'/hook/alarm_portal_10',connections:[{folder:'Fixture',receiver:45678,type:'Own domain',
-                        endpoint:'https://example.test/api/',roots:1,activeSelections:1,lastDelivery:1798588800,lastReceiverCheck:{at:1798588860,status:'reachable'}}],idleCheckInterval:60,
+                const health = {capture:config.Properties.SyncEnabled,idleCheckInterval:60,
+                    connections:[{folder:'Fixture',receiver:45678,type:'Own domain',endpoint:'https://example.test/api/',
+                        roots:1,activeSelections:1,lastDelivery:1798588800,lastReceiverCheck:receiverCheck}]};
+                if (action === 'connection-health') return route.fulfill({json:health});
+                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.24.0',...health,
+                    csrf:'fixture',portal:'/hook/alarm_portal_10',
                     sender:{name:'Test sender',instance:'Fixture',id:321}}});
                 if (action === 'configuration') return route.fulfill({json:{config,revision:String(revision)}});
                 if (action === 'connection-options' && url.searchParams.has('mesh')) {
@@ -134,6 +139,11 @@ const {chromium} = require(process.argv[2] || 'playwright');
                     if (url.searchParams.get('id') === '14578' && url.searchParams.get('scope') === 'picker') {
                         return route.fulfill({json:{nodes:[{id:14578,parent:0,name:'mirror',type:0,children:true}],next:null}});
                     }
+                    if (url.searchParams.get('id') === '12001' || url.searchParams.get('id') === '12002') {
+                        const local = url.searchParams.get('id') === '12001';
+                        return route.fulfill({json:{nodes:[root,{id:local ? 12001 : 12002,parent:10001,
+                            name:local ? 'New local source' : 'New destination',type:0,children:false}],next:null}});
+                    }
                     const nodes = url.searchParams.has('id') ? [root, variable] :
                         url.searchParams.get('parent') === '10001' ? [variable] : [root];
                     return route.fulfill({json:{nodes,next:null}});
@@ -144,7 +154,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 return route.fulfill({contentType:'text/html',body:html.replace('__TREE_SCRIPT__',()=>script).replace('__DASHBOARD_STYLE__',()=>css)});
             });
             await page.goto('https://remote.test/hook/remote_sync_321');
-            await page.getByText('Version 1.23.1 · Capture enabled').waitFor();checks++;
+            await page.getByText('Version 1.24.0 · Capture enabled').waitFor();checks++;
             assert.deepEqual(gets,['summary']);checks++;
             assert.equal(await page.getByRole('link',{name:'Main Portal'}).getAttribute('href'),'/hook/alarm_portal_10');checks++;
             assert.ok((await page.locator('.inventory thead').innerText()).includes('Last acknowledged delivery'));checks++;
@@ -245,15 +255,33 @@ const {chromium} = require(process.argv[2] || 'playwright');
             await page.getByRole('button',{name:'Close wizard',exact:true}).click();
             await page.getByRole('button',{name:'Folder pairs',exact:true}).click();
             await page.getByRole('button',{name:'Expand Hall',exact:true}).waitFor();checks++;
+            const localExplorer = page.locator('#local-tree');
+            const localId = localExplorer.locator('li[data-id="10001"] > .receiver-folder-row > .receiver-object-id');
+            assert.equal(await localId.isVisible(),false);checks++;
+            await localExplorer.getByRole('checkbox',{name:'Show object IDs',exact:true}).check();
+            await localId.waitFor({state:'visible'});checks++;
+            await localExplorer.getByRole('button',{name:'Hall',exact:true}).click();
+            await localExplorer.getByRole('button',{name:'New folder',exact:true}).click();
+            await localExplorer.getByRole('textbox',{name:'New folder name',exact:true}).fill('New local source');
+            await localExplorer.getByRole('button',{name:'Create on this server',exact:true}).click();
+            await localExplorer.getByRole('button',{name:'New local source',exact:true}).waitFor();checks++;
+            assert.equal(await page.locator('#draft-source').inputValue(),'12001');checks++;
             assert.equal(gets.includes('tree:remote'),false);checks++;
             await page.locator('#local-tree input[type=search]').fill('#20001');
             await page.locator('#local-tree [data-find]').click();
             await page.locator('#local-tree .match[data-id="20001"]').waitFor();checks++;
             await page.getByRole('button',{name:'Browse remote folders'}).click();
             await page.locator('#remote-tree li[data-id="10001"]').waitFor();checks++;
+            const remoteExplorer = page.locator('#remote-tree');
+            await remoteExplorer.getByRole('button',{name:'Hall',exact:true}).click();
+            await remoteExplorer.getByRole('button',{name:'New folder',exact:true}).click();
+            await remoteExplorer.getByRole('textbox',{name:'New folder name',exact:true}).fill('New destination');
+            await remoteExplorer.getByRole('button',{name:'Create on remote server',exact:true}).click();
+            await remoteExplorer.getByRole('button',{name:'New destination',exact:true}).waitFor();checks++;
+            assert.equal(await page.locator('#draft-destination').inputValue(),'12002');checks++;
             await page.locator('#local-tree input[type=search]').fill('#14578');
             await page.locator('#local-tree [data-find]').click();
-            await page.locator('#local-tree .match[data-id="14578"]').getByRole('button',{name:'Use as source'}).click();checks++;
+            await page.locator('#local-tree .match[data-id="14578"]').getByRole('button',{name:'mirror',exact:true}).click();checks++;
             assert.equal(await page.locator('#draft-source').inputValue(),'14578');checks++;
             await page.getByRole('button',{name:'Variables',exact:true}).click();
             await page.locator('#variable-root').selectOption('10001');
@@ -269,7 +297,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
             assert.equal(await page.locator('#events li').count(),1);checks++;
             await page.getByRole('button',{name:'Administration',exact:true}).click();
             await page.getByRole('button',{name:'Pause capture'}).click();
-            await page.getByText('Version 1.23.1 · Capture paused').waitFor();checks++;
+            await page.getByText('Version 1.24.0 · Capture paused').waitFor();checks++;
             await page.getByRole('button',{name:'Connections',exact:true}).click();
             await page.getByRole('button',{name:'Review changes'}).click();
             await page.getByRole('button',{name:'Apply changes'}).click();
@@ -346,13 +374,21 @@ const {chromium} = require(process.argv[2] || 'playwright');
             const blockers = page.getByRole('table',{name:'Route save blockers'});
             await blockers.getByRole('cell',{name:'Delivery still has 2 ordinary and 1 Full History items.',exact:true}).waitFor();checks++;
             await blockers.getByRole('cell',{name:'Wait for both delivery queues to empty, then check again.',exact:true}).waitFor();checks++;
-            assert.equal(await page.getByRole('button',{name:'Pause and apply route',exact:true}).isEnabled(),false);checks++;
+            assert.equal(await page.getByRole('button',{name:'Apply route',exact:true}).isEnabled(),false);checks++;
             assert.equal(newRouteApplies,0);checks++;
             newRouteBlocked = false;
             await page.getByRole('button',{name:'Check again',exact:true}).click();
-            await page.getByRole('button',{name:'Pause and apply route',exact:true}).click();
-            await page.getByText('Route One-step route saved with receiver #45679. Capture is paused.',{exact:true}).waitFor();checks++;
+            await page.getByRole('button',{name:'Apply route',exact:true}).click();
+            await page.getByText('Route One-step route saved with receiver #45679. Synchronization is enabled.',{exact:true}).waitFor();checks++;
             assert.equal(newRouteApplies,1);checks++;
+            await page.clock.install({time:new Date()});
+            await page.reload();
+            await page.locator('#route-detail').getByText('Waiting for first receiver check',{exact:true}).waitFor();checks++;
+            const beforePoll = gets.length;
+            receiverCheck = {at:Math.floor(Date.now()/1000),status:'reachable'};
+            await page.clock.fastForward(10000);
+            await page.locator('#route-detail').getByText('Reachable',{exact:true}).waitFor();checks++;
+            assert.deepEqual(gets.slice(beforePoll), ['connection-health']);checks++;
             assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);checks++;
             assert.deepEqual(errors,[]);checks++;
             await page.close();

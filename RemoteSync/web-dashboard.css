@@ -123,9 +123,9 @@ dialog::backdrop {background:#10292375}
 .tree li {margin:.25rem 0;overflow-wrap:anywhere}
 .tree button {min-height:28px;padding:3px 7px}
 .tree .match {background:var(--sand)}
-#wizard-folder-list {padding-inline-start:0}
-#wizard-folder-list li {margin:1px 0}
-#wizard-folder-list li > ul {padding-inline-start:13px;margin-inline-start:11px;border-inline-start:1px dashed var(--line)}
+.tree .object-explorer {padding-inline-start:0}
+.object-explorer li {margin:1px 0}
+.object-explorer li > ul {padding-inline-start:13px;margin-inline-start:11px;border-inline-start:1px dashed var(--line)}
 .receiver-folder-row {display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;border-radius:5px}
 .receiver-folder-row:hover {background:#edf5f3}
 .receiver-folder-row.selected {background:#d9eee8;box-shadow:inset 3px 0 var(--green)}
@@ -141,7 +141,7 @@ dialog::backdrop {background:#10292375}
 .show-object-ids .receiver-object-id {display:inline}
 .receiver-branch-controls {padding-inline-start:24px}
 .receiver-branch-controls button {border:0;background:transparent;min-height:24px;font-size:11px;color:var(--muted)}
-#wizard-create-folder {border:1px solid var(--line);border-radius:6px;padding:8px;margin:6px 0}
+#wizard-create-folder,.folder-create {border:1px solid var(--line);border-radius:6px;padding:8px;margin:6px 0}
 .wizard-route-variables {max-height:42vh;overflow:auto;margin:8px 0}
 #target-wizard .wizard-route-variables label {display:flex;align-items:center;gap:8px;margin:0;padding:4px 2px}
 .wizard-variable-object-id {display:none;color:var(--muted)}

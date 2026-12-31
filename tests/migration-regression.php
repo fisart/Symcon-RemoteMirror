@@ -455,7 +455,7 @@ require __DIR__ . '/bootstrap.php';
     });
     obj(10004, 0);
     $draft = ['name'=>'New wizard route','key'=>'remote','csrf'=>'fixture-token','folder'=>10003,
-        'source'=>10001,'destination'=>10004,'secrets'=>0,'variables'=>[20001],'pause'=>true,
+        'source'=>10001,'destination'=>10004,'secrets'=>0,'variables'=>[20001],
         'revision'=>hash('sha256',$m->ExportConfig())];
     $draft['ticket'] = invoke($m,'wizardFolderTicket',42,'remote','https://remote.invalid/api/',$draft['csrf']);
     $stale = invoke($m,'routeWizard',array_replace($draft,['revision'=>'stale']),false);
@@ -472,13 +472,28 @@ require __DIR__ . '/bootstrap.php';
     $review = invoke($m,'routeWizard',$draft,false);
     check(!$review['blockers'] && $review['capture'] && count(IPS_GetInstanceListByModuleID(RECEIVER_GUID))===0,
         'Review exposes capture state and performs no receiver creation.');
+    $initialJobs = count($GLOBALS['jobs']);
     $result = invoke($m,'routeWizard',$draft,true);
     $saved = json_decode($m->ExportConfig(),true,64,JSON_THROW_ON_ERROR);
     $rows = json_decode($saved['Attributes']['SyncListCache'],true,32,JSON_THROW_ON_ERROR);
-    check(!$saved['Properties']['SyncEnabled'] && count($rows) === 2 &&
+    check($result['capture'] && $saved['Properties']['SyncEnabled'] && count($rows) === 2 &&
         $rows[1]['Folder']==='New wizard route' && $rows[1]['ObjectID']===20001 && $rows[1]['Active'],
-        'One route apply pauses capture and saves the chosen variable with the new mapping.');
+        'One route apply keeps capture enabled and saves the chosen variable with the new mapping.');
     check(IPS_GetParent($result['receiver'])===10003 && invoke($m,'inspectionPeer',invoke($m,'GetTargetConfig','New wizard route'))!==null,
         'The new companion is installed and available to inspect immediately.');
+    check(in_array('RS_ProcessSync(321);', array_slice($GLOBALS['jobs'], $initialJobs), true),
+        'An active sender schedules initial synchronization without a resume action.');
+    $m->ProcessSync();
+    forceDue($m);
+    $m->FlushBuffer('New wizard route', 1);
+    check(GetValue(IPS_GetObjectIDByIdent('Rem_20001', 10004)) === 42, 'The new route delivers its initial value.');
+    $m->FlushBuffer('Berlin', 1);
+    $m->SetSynchronization(false);
+    obj(10005, 0);
+    $initialJobs = count($GLOBALS['jobs']);
+    $paused = invoke($m, 'routeWizard', array_replace($draft, ['name'=>'Paused wizard route', 'destination'=>10005,
+        'revision'=>hash('sha256',$m->ExportConfig())]), true);
+    check(($paused['capture'] ?? true) === false && !$m->properties['SyncEnabled'] && count($GLOBALS['jobs']) === $initialJobs,
+        'Adding a route to an already paused sender leaves delivery paused.');
     echo 'PASS migration, controls and administration: '.$GLOBALS['testCount']." assertions\n";
 })();

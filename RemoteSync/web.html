@@ -46,8 +46,16 @@
 <label>Source ID <input id="draft-source" type="number" min="1"></label><label>Destination ID <input id="draft-destination" type="number" min="1"></label>
 <button id="stage-root">Stage folder pair</button> <button id="remove-root">Remove folder pair</button>
 <div class="tree-panes">
-<div class="tree" id="local-tree"><h3>Local object tree</h3><label>Object ID or name <input type="search"></label><button data-find="local">Find</button><button id="browse-local">Browse installation</button><p role="status"></p><ul></ul></div>
-<div class="tree" id="remote-tree"><h3>Remote destination</h3><label>Object ID or name <input type="search"></label><button data-find="remote">Find</button><button id="browse-remote">Browse remote folders</button><p role="status"></p><ul></ul></div>
+<div class="tree" id="local-tree"><h3>Local object tree</h3><label>Object ID or name <input type="search"></label><button data-find="local">Find</button><button id="browse-local">Browse installation</button><label><input data-folder-ids type="checkbox"> Show object IDs</label><p role="status"></p><ul class="object-explorer"></ul></div>
+<div class="tree" id="remote-tree"><h3>Remote destination</h3><label>Object ID or name <input type="search"></label><button data-find="remote">Find</button><button id="browse-remote">Browse remote folders</button><label><input data-folder-ids type="checkbox"> Show object IDs</label><p role="status"></p><ul class="object-explorer"></ul></div>
+<template id="saved-folder-create-template">
+  <button type="button" aria-expanded="false">New folder</button>
+  <form class="folder-create" hidden>
+    <label>New folder name <input maxlength="128" autocomplete="off" required></label>
+    <label>Create under <select></select></label>
+    <button type="submit">Create folder</button>
+  </form>
+</template>
 </div><p id="mapping-preview"></p><button id="stage-mapping" disabled>Stage selected variables</button>
 </section><section class="editor-step" id="setup-variables" hidden><h3>Variable selections</h3>
 <label>Source folder <select id="variable-root"></select></label>
@@ -89,7 +97,7 @@
             <p id="wizard-create-folder-status" role="status"></p>
           </div>
           <p id="wizard-folder-status" role="status"></p>
-          <ul id="wizard-folder-list" aria-label="Remote object tree"></ul>
+          <ul id="wizard-folder-list" class="object-explorer" aria-label="Remote object tree"></ul>
         </div>
         </div>
         <label class="wizard-choice"><input id="target-reverse" type="checkbox"> Configure Password Manager for reverse actions</label>

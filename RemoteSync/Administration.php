@@ -339,6 +339,15 @@ trait RemoteSyncAdministration
                 header('Content-Type: application/json');echo json_encode(['ok'=>true,'message'=>$message],JSON_THROW_ON_ERROR);return;
             }
             if($method!=='GET'){http_response_code(405);return;}
+            if ($action === 'connection-health') {
+                header('Content-Type: application/json');
+                echo json_encode([
+                    'capture' => $this->ReadPropertyBoolean('SyncEnabled'),
+                    'idleCheckInterval' => $this->ReadPropertyInteger('IdleCheckInterval'),
+                    'connections' => $this->connectionSummary()
+                ], JSON_THROW_ON_ERROR);
+                return;
+            }
             if ($action === 'summary') {
                 $portal = $this->ReadPropertyInteger('PortalInstanceID');
                 if (!$portal || !IPS_InstanceExists($portal) || strtoupper(IPS_GetInstance($portal)['ModuleInfo']['ModuleID'] ?? '') !== '{922E5A10-A048-463D-A973-97B4BBD9096B}') {

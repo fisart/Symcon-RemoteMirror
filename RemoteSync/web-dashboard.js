@@ -2,6 +2,32 @@ let selectedRoute = '';
 let routeView = 'map';
 let deliverySnapshot;
 let diagnosticSnapshot;
+let healthRefreshPending = false;
+let healthViewKey;
+
+async function refreshRecordedRouteHealth() {
+    const current = status;
+    if (!current || document.hidden || currentTab !== 'connections' || document.querySelector('dialog[open]') || healthRefreshPending) return;
+    healthRefreshPending = true;
+    try {
+        const snapshot = await read('connection-health', {}, AbortSignal.timeout(8000));
+        if (status !== current || document.hidden || currentTab !== 'connections' || document.querySelector('dialog[open]')) return;
+        const unchanged = snapshot.capture === current.capture && snapshot.idleCheckInterval === current.idleCheckInterval &&
+            JSON.stringify(snapshot.connections) === JSON.stringify(current.connections);
+        Object.assign(status, snapshot);
+        const key = JSON.stringify([snapshot, snapshot.connections.map(route => routeHealth(route).label)]);
+        if (unchanged && key === healthViewKey) return;
+        healthViewKey = key;
+        byId('state').textContent = 'Version ' + status.version + ' · Capture ' + (status.capture ? 'enabled' : 'paused');
+        renderConnections();
+    } catch {
+        // Keep the last recorded status during a temporary refresh failure.
+    } finally {
+        healthRefreshPending = false;
+    }
+}
+
+setInterval(refreshRecordedRouteHealth, 10000);
 
 function element(tag, text, className) {
     const child = document.createElement(tag);
@@ -38,7 +64,7 @@ function routeHealth(route) {
     const check = route.lastReceiverCheck;
     if (!status.capture) return {label:'Sender paused', tone:''};
     if (!status.idleCheckInterval) return {label:'Idle checks disabled', tone:''};
-    if (!check) return {label:'Health unknown', tone:''};
+    if (!check) return {label:'Waiting for first receiver check', tone:''};
     if (Date.now() / 1000 - check.at > status.idleCheckInterval * 2) return {label:'Check is stale', tone:'warn'};
     if (check.status === 'reachable') return {label:'Reachable', tone:'good'};
     return {label:check.status.replaceAll('_',' '), tone:'bad'};
