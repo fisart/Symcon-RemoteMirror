@@ -67,9 +67,9 @@
       <ol class="wizard-steps"><li>Name and server</li><li>Receiver setup</li><li>Review</li></ol>
       <section id="wizard-step-1">
         <label>Target name <input id="target-name" maxlength="120" autocomplete="off"></label>
-        <label>Symcon server or saved key <select id="target-key"></select></label>
+        <label><span id="target-key-label">Symcon server connection</span> <select id="target-key" aria-labelledby="target-key-label"></select></label>
         <p id="wizard-directory" class="hint" role="status"></p>
-        <p class="hint">Choose an IPMagic or own-domain connection from Symcon Systems Access Data, or select a saved key. The sender verifies the selected server when you continue.</p>
+        <p id="wizard-key-hint" class="hint"></p>
       </section>
       <section id="wizard-step-2" hidden>
         <p id="wizard-server" class="route-type"></p>

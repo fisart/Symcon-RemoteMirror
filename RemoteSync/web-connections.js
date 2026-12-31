@@ -81,7 +81,12 @@ async function openTargetWizard(edit = false) {
     byId('target-reverse').checked = !!target?.RemoteSecretsID;
     byId('wizard-reverse').hidden = !byId('target-reverse').checked;
     byId('wizard-title').textContent = edit ? 'Edit target' : 'Add target';
-    byId('target-key').replaceChildren(new Option('Choose a Password Manager key', ''));
+    byId('target-key-label').textContent = edit ? 'Symcon server or saved key' : 'Symcon server connection';
+    byId('wizard-key-hint').textContent = edit
+        ? 'Choose a Symcon connection or a saved key. The sender verifies the selected server when you continue.'
+        : 'Choose an IPMagic or own-domain Symcon connection. The sender verifies the selected server when you continue.';
+    const placeholder = edit ? 'Choose a Password Manager key' : 'Choose a Symcon connection';
+    byId('target-key').replaceChildren(new Option(placeholder, ''));
     wizardServer = undefined;
     wizardPending = true;
     const opening = ++wizardOpening;
@@ -107,19 +112,20 @@ async function openTargetWizard(edit = false) {
             for (const name of names) {
                 const configured = Object.hasOwn(result.configured ?? {}, name) ? result.configured[name] : [];
                 const server = Object.hasOwn(servers, name) ? servers[name] : null;
+                const symcon = !connections.length && (server || configured.length);
+                if (!edit && !symcon) continue;
                 const detail = server ? server.name + ' · ' + server.type : [...new Set(configured)].join(', ');
-                groups[!connections.length && (server || configured.length) ? 0 : 1]
-                    .append(new Option(detail ? name + ' · ' + detail : name, name));
+                groups[symcon ? 0 : 1].append(new Option(detail ? name + ' · ' + detail : name, name));
             }
             const picker = byId('target-key');
-            picker.replaceChildren(new Option('Choose a Password Manager key', ''), ...groups.filter(group => group.children.length));
-            if (selected && ![...picker.options].some(option => option.value === selected)) {
+            picker.replaceChildren(new Option(placeholder, ''), ...groups.filter(group => group.children.length));
+            if (edit && selected && ![...picker.options].some(option => option.value === selected)) {
                 picker.append(new Option(selected + ' · Currently unavailable', selected));
             }
             picker.value = selected ?? '';
         };
         renderKeys(result.servers ?? {}, target?.RemoteKey);
-        byId('wizard-feedback').textContent = names.length || connections.length ? '' : 'Password Manager returned no connections or keys.';
+        byId('wizard-feedback').textContent = '';
         if (result.lookupMesh) {
             byId('wizard-directory').textContent = 'Matching saved keys to the Password Manager mesh…';
             read('connection-options', {mesh:1}).then(({servers}) => {
@@ -128,8 +134,11 @@ async function openTargetWizard(edit = false) {
             }).catch(() => {
                 // Keys remain selectable if the directory is unavailable.
             }).finally(() => {
-                if (opening === wizardOpening) byId('wizard-directory').textContent = '';
+                if (opening === wizardOpening) byId('wizard-directory').textContent = byId('target-key').options.length > 1
+                    ? '' : 'No Symcon server connections are available.';
             });
+        } else if (byId('target-key').options.length === 1) {
+            byId('wizard-directory').textContent = edit ? 'No saved connections or keys are available.' : 'No Symcon server connections are available.';
         }
     } catch (error) {
         byId('wizard-feedback').textContent = error.message;
@@ -165,7 +174,7 @@ async function advanceTargetWizard() {
     const name = byId('target-name').value.trim();
     const remoteKey = byId('target-key').value;
     validateTargetName(name);
-    if (!remoteKey) throw Error('Choose a Password Manager key.');
+    if (!remoteKey) throw Error(editableTarget ? 'Choose a Symcon server or saved key.' : 'Choose a Symcon server connection.');
     const existing = connectionTargets().find(target => target.Name === editableTarget && target.RemoteKey === remoteKey);
     if (wizardStep === 1) {
         if (wizardServer?.key !== remoteKey) {
