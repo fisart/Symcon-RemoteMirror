@@ -5,13 +5,13 @@ trait RemoteSyncProvision
 {
     private const RECEIVER_MODULE = '{D07F247A-9FC0-49BF-961D-D2D54D0B9648}';
 
-    private function receiverFor(string $folder, array $target): array
+    private function receiverFor(string $folder, array $target, ?array $draft = null): array
     {
         $source = $this->ReadAttributeString('SourceIdentity');
         $maps = [];
         $localMappings = [];
         $missingSourceRoot = false;
-        foreach (json_decode($this->ReadPropertyString('Roots'), true, 64, JSON_THROW_ON_ERROR) as $root) {
+        foreach (json_decode($draft['Properties']['Roots'] ?? $this->ReadPropertyString('Roots'), true, 64, JSON_THROW_ON_ERROR) as $root) {
             if ($root['TargetFolder'] !== $folder) continue;
             $localRoot = (int)$root['LocalRootID'];
             if (!IPS_ObjectExists($localRoot)) {
@@ -24,7 +24,7 @@ trait RemoteSyncProvision
             $localMappings[$localRoot] = $mapping;
         }
         $actionMappings = [];
-        foreach (json_decode($this->ReadAttributeString('SyncListCache'), true, 64, JSON_THROW_ON_ERROR) as $row) {
+        foreach (json_decode($draft['Attributes']['SyncListCache'] ?? $this->ReadAttributeString('SyncListCache'), true, 64, JSON_THROW_ON_ERROR) as $row) {
             if ($row['Folder'] === $folder && !empty($row['Active']) && !empty($row['Action']) && IPS_ObjectExists((int)$row['ObjectID'])) {
                 $mapping = $localMappings[(int)$row['LocalRootID']] ?? null;
                 if ($mapping !== null) $actionMappings[$mapping] = true;
@@ -44,7 +44,7 @@ trait RemoteSyncProvision
             $cache = json_decode($this->GetBuffer($key), true);
             if (($cache['signature'] ?? '') === $fingerprint && isset($cache['maps'])
                 && (!$cache['recheckAt'] || $cache['recheckAt'] > time())) {
-                $this->rememberInspectionPeer($target, $cache['id']);
+                if ($draft === null) $this->rememberInspectionPeer($target, $cache['id']);
                 return $cache;
             }
 
@@ -61,7 +61,7 @@ trait RemoteSyncProvision
             if (($cache['signature'] ?? '') === $fingerprint && ($cache['maps'] ?? null) === $settings['maps']) {
                 $cache['recheckAt'] = $recheckAt;
                 $this->SetBuffer($key, json_encode($cache, JSON_THROW_ON_ERROR));
-                $this->rememberInspectionPeer($target, $cache['id']);
+                if ($draft === null) $this->rememberInspectionPeer($target, $cache['id']);
                 return $cache;
             }
 
@@ -109,7 +109,7 @@ trait RemoteSyncProvision
             }
             $setup = ['signature' => $fingerprint, 'id' => $id, 'maps' => $settings['maps'], 'recheckAt' => $recheckAt];
             $this->SetBuffer($key, json_encode($setup, JSON_THROW_ON_ERROR));
-            $this->rememberInspectionPeer($target, $id);
+            if ($draft === null) $this->rememberInspectionPeer($target, $id);
             $detail = $reply === 2 ? 'int (2)' : 'string ("2")';
             $this->Log('Destination ' . $folder . ': ' . $context . ' returned ' . $detail . '.');
             return $setup;

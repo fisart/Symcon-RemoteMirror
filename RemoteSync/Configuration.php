@@ -67,7 +67,7 @@ trait RemoteSyncConfiguration
         return $this->importNative($JSONString, null);
     }
 
-    private function importNative(string $json, ?string $revision): array
+    private function importNative(string $json, ?string $revision, bool $pauseCapture = false): array
     {
         $lock = 'RS_Config_' . $this->InstanceID;
         if (!IPS_SemaphoreEnter($lock, 10000)) return ['status'=>false,'messages'=>['Configuration busy.']];
@@ -77,7 +77,7 @@ trait RemoteSyncConfiguration
             $d = $this->validatedConfig($json);
             $current = $this->ExportConfig();
             if ($revision !== null && !hash_equals(hash('sha256', $current), $revision)) throw new RuntimeException('Configuration changed. Refresh before saving.');
-            if ($this->ReadPropertyBoolean('SyncEnabled') || IPS_HasChanges($this->InstanceID)) throw new RuntimeException('Pause capture and apply outstanding console changes before importing.');
+            if ((!$pauseCapture && $this->ReadPropertyBoolean('SyncEnabled')) || IPS_HasChanges($this->InstanceID)) throw new RuntimeException('Pause capture and apply outstanding console changes before importing.');
             foreach ($this->lanes() as $key => $lane) {
                 foreach (['RS_Lock_', 'RS_Queue_'] as $prefix) {
                     $name = $prefix . $this->InstanceID . '_' . $key;

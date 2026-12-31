@@ -29,7 +29,7 @@
     <div class="scroll"><table><thead><tr><th>Route</th><th>HTTPS connection</th><th>Root pairs</th><th>Last acknowledged delivery</th><th>Last receiver check</th></tr></thead><tbody id="routes"></tbody></table></div>
   </article>
   <section class="panel manage" id="manage-connections" aria-labelledby="setup-title" hidden>
-  <div class="setup-grid"><aside class="setup-sidebar"><div class="panel-head"><h2 id="setup-title">Targets</h2><button id="new-target" class="primary">Add target</button></div>
+  <div class="setup-grid"><aside class="setup-sidebar"><div class="panel-head"><h2 id="setup-title">Targets</h2><div class="actions"><button id="add-route" class="primary">Add route</button><button id="new-target">Add target</button></div></div>
     <div id="setup-targets" class="setup-targets"></div><select id="tree-route" aria-label="Selected target" hidden></select>
   </aside><div id="connection-controls">
     <div class="panel-head"><h2 id="setup-route">Target setup</h2>
@@ -64,7 +64,7 @@
   <dialog id="target-wizard" aria-labelledby="wizard-title">
     <form id="wizard-form">
       <div class="panel-head"><h2 id="wizard-title">Add target</h2><button type="button" id="wizard-close" aria-label="Close wizard">Close</button></div>
-      <ol class="wizard-steps"><li>Name and server</li><li>Receiver setup</li><li>Review</li></ol>
+      <ol class="wizard-steps"><li>Name and server</li><li>Receiver setup</li><li id="wizard-step-3-label">Review</li><li id="wizard-step-4-label" hidden>Variables</li><li id="wizard-step-5-label" hidden>Review</li></ol>
       <section id="wizard-step-1">
         <label>Target name <input id="target-name" maxlength="120" autocomplete="off"></label>
         <label><span id="target-key-label">Symcon server connection</span> <select id="target-key" aria-labelledby="target-key-label"></select></label>
@@ -76,6 +76,7 @@
         <label>Receiver folder ID <input id="target-script" type="number" min="10000" max="99999"></label>
         <p id="wizard-folder-hint" class="hint"></p>
         <button id="wizard-browse-folder" type="button" aria-expanded="false" aria-controls="wizard-folder-tree">Browse remote object tree</button>
+        <div id="wizard-receiver-tree-host">
         <div id="wizard-folder-tree" class="tree" hidden>
           <label>Find folder by ID <input id="wizard-folder-id" type="search" inputmode="numeric"></label>
           <button id="wizard-find-folder" type="button">Find folder</button>
@@ -90,13 +91,37 @@
           <p id="wizard-folder-status" role="status"></p>
           <ul id="wizard-folder-list" aria-label="Remote object tree"></ul>
         </div>
+        </div>
         <label class="wizard-choice"><input id="target-reverse" type="checkbox"> Configure Password Manager for reverse actions</label>
         <div id="wizard-reverse" hidden>
           <label>Remote Secrets ID <input id="target-secrets" type="number" min="10000" max="99999"></label>
           <p class="hint">Use the destination’s compatible Secrets Manager instance. Enable individual reverse actions under Variables.</p>
         </div>
       </section>
-      <section id="wizard-step-3" hidden><dl id="wizard-summary" class="metrics"></dl><p class="hint">Save to the draft and review before applying. Use Target actions to verify or install the saved companion.</p></section>
+      <section id="wizard-step-3" hidden>
+        <div id="wizard-target-only-review"><dl id="wizard-summary" class="metrics"></dl><p class="hint">Save to the draft and review before applying. Use Target actions to verify or install the saved companion.</p></div>
+        <div id="wizard-route-pair" hidden>
+          <label>Local source folder ID <input id="wizard-route-source" type="number" min="10000" max="99999"></label>
+          <button type="button" id="wizard-browse-source" aria-controls="wizard-folder-tree" aria-expanded="false">Browse local source</button>
+          <p id="wizard-route-source-hint" class="hint"></p>
+          <label>Remote destination folder ID <input id="wizard-route-destination" type="number" min="10000" max="99999"></label>
+          <button type="button" id="wizard-browse-destination" aria-controls="wizard-folder-tree" aria-expanded="false">Browse remote destination</button>
+          <p id="wizard-route-destination-hint" class="hint"></p>
+          <div id="wizard-mapping-tree-host"></div>
+        </div>
+      </section>
+      <section id="wizard-step-4" hidden>
+        <label>Filter variables <input id="wizard-route-variable-search" type="search" placeholder="Name or object ID"></label>
+        <p id="wizard-route-variable-count" role="status"></p>
+        <div id="wizard-route-variables" class="wizard-route-variables"></div>
+        <div class="actions"><button id="wizard-route-previous" type="button">Previous page</button><button id="wizard-route-next" type="button">Next page</button></div>
+      </section>
+      <section id="wizard-step-5" hidden>
+        <dl id="wizard-route-summary" class="metrics"></dl>
+        <p id="wizard-route-readiness" role="status"></p>
+        <ul id="wizard-route-blockers"></ul>
+        <button id="wizard-route-recheck" type="button">Check again</button>
+      </section>
       <p id="wizard-feedback" class="feedback" role="status"></p>
       <div class="actions wizard-footer"><button type="button" id="wizard-back">Back</button><button id="stage-target" class="primary" type="submit">Continue</button></div>
     </form>

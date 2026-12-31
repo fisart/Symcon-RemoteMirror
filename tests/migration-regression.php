@@ -443,5 +443,31 @@ require __DIR__ . '/bootstrap.php';
     $GLOBALS['signedIn']=false;$_SERVER['HTTP_COOKIE']='__Host-SECBP_43='.$portal;
     ob_start();$m->ProcessHookData();$denied=ob_get_clean();
     check(http_response_code()===401 && !str_contains($denied,'"csrf"'),'Backend authorization remains mandatory.');
+
+    $m = fresh();
+    connectPeer(static function ($method, $args) {
+        if ($method === 'IPS_GetName') return IPS_GetName(...$args);
+        if ($method === 'RSR_ValidateMappingPaths') return $GLOBALS['modules'][$args[0]]->ValidateMappingPaths($args[1], $args[2]);
+        return null;
+    });
+    obj(10004, 0);
+    $draft = ['name'=>'New wizard route','key'=>'remote','csrf'=>'fixture-token','folder'=>10003,
+        'source'=>10001,'destination'=>10004,'secrets'=>0,'variables'=>[20001],'pause'=>true,
+        'revision'=>hash('sha256',$m->ExportConfig())];
+    $draft['ticket'] = invoke($m,'wizardFolderTicket',42,'remote','https://remote.invalid/api/',$draft['csrf']);
+    $stale = invoke($m,'routeWizard',array_replace($draft,['revision'=>'stale']),false);
+    check(count($stale['blockers']) === 1 && str_contains($stale['blockers'][0],'configuration changed'),
+        'The route review identifies a concurrent configuration change.');
+    $review = invoke($m,'routeWizard',$draft,false);
+    check(!$review['blockers'] && $review['capture'] && count(IPS_GetInstanceListByModuleID(RECEIVER_GUID))===0,
+        'Review exposes capture state and performs no receiver creation.');
+    $result = invoke($m,'routeWizard',$draft,true);
+    $saved = json_decode($m->ExportConfig(),true,64,JSON_THROW_ON_ERROR);
+    $rows = json_decode($saved['Attributes']['SyncListCache'],true,32,JSON_THROW_ON_ERROR);
+    check(!$saved['Properties']['SyncEnabled'] && count($rows) === 2 &&
+        $rows[1]['Folder']==='New wizard route' && $rows[1]['ObjectID']===20001 && $rows[1]['Active'],
+        'One route apply pauses capture and saves the chosen variable with the new mapping.');
+    check(IPS_GetParent($result['receiver'])===10003 && invoke($m,'inspectionPeer',invoke($m,'GetTargetConfig','New wizard route'))!==null,
+        'The new companion is installed and available to inspect immediately.');
     echo 'PASS migration, controls and administration: '.$GLOBALS['testCount']." assertions\n";
 })();

@@ -9,12 +9,13 @@ require_once __DIR__ . '/Provision.php';
 require_once __DIR__ . '/Configuration.php';
 require_once __DIR__ . '/Administration.php';
 require_once __DIR__ . '/RouteInspection.php';
+require_once __DIR__ . '/RouteWizard.php';
 
 class RemoteSync extends IPSModule
 {
-    use RemoteSyncDelivery, RemoteSyncProvision, RemoteSyncConfiguration, RemoteSyncAdministration, RemoteSyncRouteInspection;
+    use RemoteSyncDelivery, RemoteSyncProvision, RemoteSyncConfiguration, RemoteSyncAdministration, RemoteSyncRouteInspection, RemoteSyncRouteWizard;
 
-    const VERSION = '1.21.0';
+    const VERSION = '1.22.0';
     private $rpcClient = null;
     private $config = [];
     private $buffer = [];

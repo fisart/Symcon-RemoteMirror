@@ -85,6 +85,11 @@ trait RemoteSyncAdministration
         $token=$body['csrf']??'';$slot=(int)floor(time()/3600);
         if(!is_string($token)||(!hash_equals($this->csrf($vault,$slot),$token)&&!hash_equals($this->csrf($vault,$slot-1),$token)))throw new RuntimeException('Session verification failed. Reload the page.');
     }
+    private function wizardFolderTicket(int $secrets, string $key, string $endpoint, string $csrf): string
+    {
+        return hash_hmac('sha256', json_encode(['wizard-folders', $secrets, $key, $endpoint, $csrf], JSON_THROW_ON_ERROR),
+            $this->ReadAttributeString('WebCSRFKey'));
+    }
     public function SetSynchronization(bool $Enabled): void
     {
         if(IPS_HasChanges($this->InstanceID))throw new RuntimeException('Apply or discard pending console changes first.');
@@ -209,6 +214,10 @@ trait RemoteSyncAdministration
                         $this->validateWebMappingPaths($this->validatedConfig($json));
                         $r=$this->importNative($json,$body['revision']);if(!$r['status'])throw new RuntimeException(implode(' ',$r['messages']));$message=implode(' ',$r['messages']);break;
                     case 'validate':$message=json_decode($this->ValidateConfigurationBackup(json_encode($body['config']??null,JSON_THROW_ON_ERROR)),true);break;
+                    case 'review-new-route':
+                    case 'apply-new-route':
+                        $message = $this->routeWizard($body, $action === 'apply-new-route');
+                        break;
                     case 'create-target-folder':
                     case 'target-folders':
                     case 'discover-target':
@@ -241,9 +250,7 @@ trait RemoteSyncAdministration
                             } catch (Throwable $e) {
                                 throw new RuntimeException('Could not verify this key as a Symcon HTTPS connection. Check the saved endpoint and API permissions.');
                             }
-                            $treeTicket = hash_hmac('sha256',
-                                json_encode(['wizard-folders', $id, $key, $connection['url'], $body['csrf']], JSON_THROW_ON_ERROR),
-                                $this->ReadAttributeString('WebCSRFKey'));
+                            $treeTicket = $this->wizardFolderTicket($id, $key, $connection['url'], $body['csrf']);
                             if ($action !== 'discover-target') {
                                 if (!is_string($body['ticket'] ?? null) || !hash_equals($treeTicket, $body['ticket'])) {
                                     throw new RuntimeException('Verify the selected server again before using the remote tree.');
@@ -344,6 +351,11 @@ trait RemoteSyncAdministration
             if ($action === 'tree') {
                 header('Content-Type: application/json');
                 echo json_encode($this->administrationTree($_GET), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+                return;
+            }
+            if ($action === 'route-source-tree') {
+                header('Content-Type: application/json');
+                echo json_encode($this->routeWizardSourceTree($_GET), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
                 return;
             }
             if ($action === 'connection-options') {
