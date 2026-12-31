@@ -432,6 +432,7 @@ function openWizardFolderCreation(tree) {
 
 async function createWizardFolder(tree) {
     if (!folderExplorerOpen(tree) || wizardPending) return;
+    const local = tree.field === 'wizard-route-source';
     const parent = Number(byId('wizard-new-folder-parent').value);
     const name = byId('wizard-new-folder-name').value.trim();
     const feedback = byId('wizard-create-folder-status');
@@ -443,12 +444,13 @@ async function createWizardFolder(tree) {
     create.disabled = true;
     byId('stage-target').disabled = true;
     wizardPending = true;
-    feedback.textContent = 'Creating the folder on the destination…';
+    feedback.textContent = local ? 'Creating the folder on this server…' : 'Creating the folder on the destination…';
     let folder;
     try {
         await queueFolderRead(tree, async () => {
             try {
-                folder = await api('create-target-folder', {key:tree.connection.key, ticket:tree.connection.treeTicket, parent, name});
+                folder = local ? await api('create-local-source-folder', {parent, name}) :
+                    await api('create-target-folder', {key:tree.connection.key, ticket:tree.connection.treeTicket, parent, name});
             } catch (error) {
                 feedback.textContent = error.message;
             }
@@ -909,7 +911,8 @@ function openWizardFolderPicker(field, hint, button, host) {
     folderExplorer = tree;
     byId(host).append(byId('wizard-folder-tree'));
     byId('wizard-folder-tree').hidden = false;
-    byId('wizard-new-folder').hidden = field === 'wizard-route-source';
+    byId('wizard-create-folder-btn').textContent = field === 'wizard-route-source'
+        ? 'Create on this server' : 'Create on remote server';
     byId('wizard-folder-list').setAttribute('aria-label', field === 'wizard-route-source' ? 'Local object tree' : 'Remote object tree');
     byId(button).setAttribute('aria-expanded', 'true');
     loadFolderPage(tree, 0);
