@@ -7,6 +7,7 @@ let wizardStep = 1;
 let wizardServer;
 let wizardPending = false;
 let wizardOpening = 0;
+const systemConnectionLabels = new Map();
 
 function connectionRoots() {
     return config ? JSON.parse(byId('roots').value).filter(pair => pair.TargetFolder === byId('tree-route').value) : [];
@@ -58,7 +59,7 @@ function renderSetup() {
         const route = status.connections.find(item => item.folder === name);
         const details = element('dl', null, 'metrics');
         metricRows(details, [
-            ['Password Manager key', target.RemoteKey],
+            ['Password Manager connection', systemConnectionLabels.get(target.RemoteKey) ?? target.RemoteKey],
             ['Receiver folder', '#' + target.RemoteScriptRootID],
             ['Remote Secrets', target.RemoteSecretsID ? '#' + target.RemoteSecretsID : 'Forward-only setup'],
             ['Last acknowledged delivery', formatTime(route?.lastDelivery)],
@@ -90,24 +91,35 @@ async function openTargetWizard(edit = false) {
     try {
         const result = await read('connection-options');
         const names = result.keys.slice().sort((a, b) => a.localeCompare(b, undefined, {sensitivity:'base'}));
+        const connections = Object.entries(result.connections ?? {}).sort(([,a], [,b]) =>
+            a.name.localeCompare(b.name) || a.type.localeCompare(b.type));
         const renderKeys = (servers, selected) => {
             const groups = ['Symcon servers', 'Other Password Manager keys'].map(label => {
                 const group = document.createElement('optgroup');
                 group.label = label;
                 return group;
             });
+            for (const [reference, connection] of connections) {
+                const label = [connection.name, connection.type, new URL(connection.endpoint).host].join(' · ');
+                systemConnectionLabels.set(reference, label);
+                groups[0].append(new Option(label, reference));
+            }
             for (const name of names) {
                 const configured = Object.hasOwn(result.configured ?? {}, name) ? result.configured[name] : [];
                 const server = Object.hasOwn(servers, name) ? servers[name] : null;
                 const detail = server ? server.name + ' · ' + server.type : [...new Set(configured)].join(', ');
-                groups[server || configured.length ? 0 : 1].append(new Option(detail ? name + ' · ' + detail : name, name));
+                groups[!connections.length && (server || configured.length) ? 0 : 1]
+                    .append(new Option(detail ? name + ' · ' + detail : name, name));
             }
             const picker = byId('target-key');
             picker.replaceChildren(new Option('Choose a Password Manager key', ''), ...groups.filter(group => group.children.length));
-            picker.value = names.includes(selected) ? selected : '';
+            if (selected && ![...picker.options].some(option => option.value === selected)) {
+                picker.append(new Option(selected + ' · Currently unavailable', selected));
+            }
+            picker.value = selected ?? '';
         };
         renderKeys(result.servers ?? {}, target?.RemoteKey);
-        byId('wizard-feedback').textContent = names.length ? '' : 'Password Manager returned no keys.';
+        byId('wizard-feedback').textContent = names.length || connections.length ? '' : 'Password Manager returned no connections or keys.';
         if (result.lookupMesh) {
             byId('wizard-directory').textContent = 'Matching saved keys to the Password Manager mesh…';
             read('connection-options', {mesh:1}).then(({servers}) => {
@@ -197,7 +209,8 @@ async function advanceTargetWizard() {
         }
         metricRows(byId('wizard-summary'), [
             ['Target name', name], ['Symcon server', wizardServer.server],
-            ['HTTPS', wizardServer.type + ' · ' + wizardServer.endpoint], ['Password Manager key', remoteKey],
+            ['HTTPS', wizardServer.type + ' · ' + wizardServer.endpoint],
+            ['Password Manager connection', systemConnectionLabels.get(remoteKey) ?? remoteKey],
             ['Receiver folder', wizardServer.folderName + ' · #' + script],
             ['Remote Secrets', secrets ? '#' + secrets + ' · return key found' : 'Forward-only setup']
         ]);

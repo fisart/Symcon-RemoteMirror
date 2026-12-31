@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/Transport.php';
+require_once __DIR__ . '/../libs/SystemAccess.php';
 require_once __DIR__ . '/Delivery.php';
 require_once __DIR__ . '/Provision.php';
 require_once __DIR__ . '/Configuration.php';
@@ -13,7 +14,7 @@ class RemoteSync extends IPSModule
 {
     use RemoteSyncDelivery, RemoteSyncProvision, RemoteSyncConfiguration, RemoteSyncAdministration, RemoteSyncRouteInspection;
 
-    const VERSION = '1.18.2';
+    const VERSION = '1.19.0';
     private $rpcClient = null;
     private $config = [];
     private $buffer = [];
@@ -97,13 +98,29 @@ class RemoteSync extends IPSModule
 
         // 1. SEC-Keys für Dropdowns abrufen
         $serverOptions = [['caption' => "Please select...", 'value' => ""]];
+        $directoryOptions = [];
         if ($secID > 0 && IPS_InstanceExists($secID) && function_exists('SEC_GetKeys')) {
             try {
                 $keys = json_decode(SEC_GetKeys($secID), true);
-                foreach (is_array($keys) ? $keys : [] as $k) $serverOptions[] = ['caption' => (string)$k, 'value' => (string)$k];
+                foreach (is_array($keys) ? $keys : [] as $k) {
+                    if ($k !== RemoteSyncSystemAccess::DIRECTORY) $serverOptions[] = ['caption' => (string)$k, 'value' => (string)$k];
+                }
+                if (in_array(RemoteSyncSystemAccess::DIRECTORY, $keys ?? [], true)) {
+                    $directoryOptions = RemoteSyncSystemAccess::options($secID);
+                }
             } catch (Throwable $e) {
                 $this->Log('Secrets list unavailable. Check the read approval for this instance.', KL_WARNING);
             }
+        }
+        foreach ($targets as $target) {
+            $key = $target['RemoteKey'] ?? '';
+            if (is_string($key) && RemoteSyncSystemAccess::isReference($key) && !isset($directoryOptions[$key])) {
+                $directoryOptions[$key] = ['name' => $key, 'type' => 'Currently unavailable'];
+            }
+        }
+        $remoteOptions = $serverOptions;
+        foreach ($directoryOptions as $key => $option) {
+            $remoteOptions[] = ['caption' => $option['name'] . ' · ' . $option['type'], 'value' => $key];
         }
 
         // 2. Folder-Namen für Dropdowns abrufen
@@ -111,7 +128,7 @@ class RemoteSync extends IPSModule
         foreach ($targets as $t) if (!empty($t['Name'])) $folderOptions[] = ['caption' => $t['Name'], 'value' => $t['Name']];
 
         // 3. Statische Elemente (Schritt 1 & 2) mit Dropdowns befüllen
-        $this->UpdateStaticFormElements($form['elements'], $serverOptions, $folderOptions);
+        $this->UpdateStaticFormElements($form['elements'], $serverOptions, $folderOptions, $remoteOptions);
 
         // 4. Cache-Mapping für schnellen Zugriff auf Checkbox-Zustände
         $stateCache = [];
@@ -238,10 +255,10 @@ class RemoteSync extends IPSModule
 
 
     // Hilfsfunktion zum rekursiven Befüllen der statischen Formular-Elemente
-    private function UpdateStaticFormElements(&$elements, $serverOptions, $folderOptions): void
+    private function UpdateStaticFormElements(&$elements, $serverOptions, $folderOptions, $remoteOptions): void
     {
         foreach ($elements as &$element) {
-            if (isset($element['items'])) $this->UpdateStaticFormElements($element['items'], $serverOptions, $folderOptions);
+            if (isset($element['items'])) $this->UpdateStaticFormElements($element['items'], $serverOptions, $folderOptions, $remoteOptions);
             if (!isset($element['name'])) continue;
 
             // Globaler Key (falls vorhanden) oder Key in der Targets-Liste
@@ -249,10 +266,10 @@ class RemoteSync extends IPSModule
 
             if ($element['name'] === 'Targets') {
                 foreach ($element['columns'] as &$col) {
-                    if ($col['name'] === 'RemoteKey') $col['edit']['options'] = $serverOptions;
+                    if ($col['name'] === 'RemoteKey') $col['edit']['options'] = $remoteOptions;
                 }
                 foreach ($element['form'] as &$field) {
-                    if (($field['name'] ?? '') === 'RemoteKey') $field['options'] = $serverOptions;
+                    if (($field['name'] ?? '') === 'RemoteKey') $field['options'] = $remoteOptions;
                 }
                 unset($field);
             }
@@ -507,7 +524,7 @@ class RemoteSync extends IPSModule
             $vault = (int)($target['_SecretsID'] ?? $this->ReadPropertyInteger('LocalPasswordModuleID'));
             if (!$vault || empty($target['RemoteKey']) || !function_exists('SEC_GetSecret')) throw new RuntimeException('Missing Secrets reference.');
             $this->CountTraffic(['SecretLookups' => 1]);
-            $credentials = RemoteSyncConnectionV2::credentials(SEC_GetSecret($vault, $target['RemoteKey']));
+            $credentials = RemoteSyncSystemAccess::resolve($vault, $target['RemoteKey'])['connection'];
             $this->rpcClient = new RemoteSync_RPCClient($credentials, $this->ReadPropertyInteger('RequestTimeout'), function ($size) {
                 $this->CountTraffic(['RPCRequests' => 1, 'RequestBodyBytes' => $size]);
             });

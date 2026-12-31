@@ -63,7 +63,7 @@ trait RemoteSyncRouteInspection
         try {
             $vault = $this->ReadPropertyInteger('LocalPasswordModuleID');
             if (!$vault || !function_exists('SEC_GetSecret')) throw new RuntimeException('Target Secrets instance is unavailable.');
-            $credentials = RemoteSyncConnectionV2::credentials(SEC_GetSecret($vault, $target['RemoteKey']));
+            $credentials = RemoteSyncSystemAccess::resolve($vault, $target['RemoteKey'])['connection'];
             if ($credentials['url'] !== $peer['endpoint']) {
                 $this->SetBuffer('RS_Peer_' . hash('sha256', $target['Name']), '');
                 throw new RuntimeException('The target endpoint changed. Verify the receiver through setup.');

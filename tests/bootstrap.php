@@ -49,7 +49,7 @@ function IPS_DeleteVariable($id){unset($GLOBALS['objects'][$id],$GLOBALS['values
 function IPS_VariableProfileExists($name){return isset($GLOBALS['profiles'][$name]);}function IPS_GetVariableProfile($name){return $GLOBALS['profiles'][$name];}
 function IPS_CreateVariableProfile($n,$t){$GLOBALS['profiles'][$n]=['ProfileType'=>$t];}function IPS_SetVariableProfileIcon(...$a){}function IPS_SetVariableProfileText(...$a){}function IPS_SetVariableProfileValues(...$a){}function IPS_SetVariableProfileDigits(...$a){}function IPS_SetVariableProfileAssociation(...$a){}
 function SEC_GetSecret($id,$key){$GLOBALS['reads']=($GLOBALS['reads']??0)+1;if($GLOBALS['secretFail']??false)throw new RuntimeException('Synthetic secret refused');return $GLOBALS['secret'];}
-function SEC_GetKeys($id){if($GLOBALS['secretFail']??false)throw new RuntimeException('Synthetic secret refused');return '["local","remote"]';}
+function SEC_GetKeys($id){if($GLOBALS['secretFail']??false)throw new RuntimeException('Synthetic secret refused');return json_encode($GLOBALS['secretKeys']??['local','remote']);}
 function curl_init($url=null){return new stdClass();}function curl_setopt_array($h,$o){$h->options=$o+($h->options??[]);$GLOBALS['curlOptions']=$h->options;return true;}
 function curl_exec($h){
     $r=json_decode($h->options[CURLOPT_POSTFIELDS],true);
