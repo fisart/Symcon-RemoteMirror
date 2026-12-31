@@ -129,14 +129,16 @@ trait RemoteSyncAdministration
                         if (!$id || !is_string($key) || !is_int($folder) || !is_int($secrets) ||
                             $folder < 0 || $folder > 99999 || $secrets < 0 || $secrets > 99999 ||
                             !function_exists('SEC_GetKeys') || !function_exists('SEC_GetSecret') ||
-                            !in_array($key, json_decode(SEC_GetKeys($id), true, 32, JSON_THROW_ON_ERROR) ?? [], true)) {
+                            (!RemoteSyncSystemAccess::isReference($key) &&
+                                !in_array($key, json_decode(SEC_GetKeys($id), true, 32, JSON_THROW_ON_ERROR) ?? [], true))) {
                             throw new RuntimeException('Select an available Password Manager key and valid object IDs.');
                         }
                         $lock = 'RS_TargetDiscovery_' . $this->InstanceID;
                         if (!IPS_SemaphoreEnter($lock, 0)) throw new RuntimeException('Another target lookup is running. Try again in a moment.');
                         try {
                             try {
-                                $connection = RemoteSyncConnectionV2::credentials(SEC_GetSecret($id, $key));
+                                $resolved = RemoteSyncSystemAccess::resolve($id, $key);
+                                $connection = $resolved['connection'];
                                 $deadline = hrtime(true) + 3_000_000_000;
                                 $remote = static function (string $method, array $params = []) use ($connection, $deadline) {
                                     if (hrtime(true) >= $deadline) throw new RuntimeException('Target discovery time limit reached.');
@@ -146,6 +148,9 @@ trait RemoteSyncAdministration
                                 if (!is_string($server) || $server === '') throw new RuntimeException('Invalid server name.');
                             } catch (Throwable $e) {
                                 throw new RuntimeException('Could not verify this key as a Symcon HTTPS connection. Check the saved endpoint and API permissions.');
+                            }
+                            if ($resolved['server'] !== '' && $resolved['server'] !== $server) {
+                                throw new RuntimeException('The destination reports a different name from Symcon Systems Access Data.');
                             }
                             $host = parse_url($connection['url'], PHP_URL_HOST);
                             $message = ['server' => $server, 'endpoint' => $connection['url'],
@@ -176,6 +181,9 @@ trait RemoteSyncAdministration
                             }
                             try {
                                 $adapters = $remote('IPS_GetInstanceListByModuleID', [RemoteSyncSecrets::OLD]);
+                                if (!$secrets && is_array($adapters) && in_array($resolved['secretsId'], $adapters, true)) {
+                                    $secrets = $resolved['secretsId'];
+                                }
                                 $savedAdapters = array_values(array_unique(array_filter(array_column($saved, 'RemoteSecretsID'))));
                                 if (!$secrets && count($savedAdapters) === 1 && is_array($adapters) && in_array($savedAdapters[0], $adapters, true)) {
                                     $secrets = $savedAdapters[0];
@@ -305,9 +313,19 @@ trait RemoteSyncAdministration
                         if (isset($target['RemoteKey'], $target['Name'])) $configured[$target['RemoteKey']][] = $target['Name'];
                     }
                 }
+                $connections = [];
+                if (in_array(RemoteSyncSystemAccess::DIRECTORY, $keys, true)) {
+                    try {
+                        $connections = RemoteSyncSystemAccess::options($id);
+                    } catch (Throwable $e) {
+                        // The sender's existing Password Manager keys remain available.
+                    }
+                    $keys = array_values(array_diff($keys, [RemoteSyncSystemAccess::DIRECTORY]));
+                }
                 echo json_encode(['keys' => $keys, 'configured' => (object) $configured,
+                    'connections' => (object) $connections,
                     'servers' => (object) ($fresh ? $cached['servers'] : []),
-                    'lookupMesh' => !$fresh && $keys && function_exists('SECB_ExportMeshConfiguration')], JSON_THROW_ON_ERROR);
+                    'lookupMesh' => !$connections && !$fresh && $keys && function_exists('SECB_ExportMeshConfiguration')], JSON_THROW_ON_ERROR);
                 return;
             }
             if ($action === 'root-selection') {

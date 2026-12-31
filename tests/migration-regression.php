@@ -351,6 +351,43 @@ require __DIR__ . '/bootstrap.php';
         check(($catalog['servers']['remote']['type'] ?? null) === $kind, 'Wizard labels ' . $endpoint . ' as ' . $kind . '.');
     }
     unset($m->buffers['WizardMeshServers']);
+    $directory = [];
+    foreach (['BER-HB','BER-PROD','HER-PROD','HER-TEST'] as $id) {
+        $slug = strtolower($id);
+        $access = ['SystemID'=>$id, 'SystemName'=>'Server ' . $id, 'SecretsManagerID'=>'49800',
+            'JsonRpcURL'=>'https://' . $slug . '.example.com:46900/api/'];
+        $record = ['URL'=>'https://' . $slug . '.symcon.link','User'=>'shared-user','PW'=>'shared-password'];
+        $directory[$id] = ['Access and Infrastructure'=>$access] + $record;
+        if ($id === 'BER-PROD') {
+            $directory[$id] = ['Access and Infrastructure'=>$access, '121 Produktion'=>$record,
+                'Production121.ap-fischer.de'=>['URL'=>$access['JsonRpcURL'], 'User'=>'direct-user', 'PW'=>'direct-password']];
+        }
+    }
+    $GLOBALS['secret'] = json_encode($directory, JSON_THROW_ON_ERROR);
+    $GLOBALS['secretKeys'] = ['local','remote',RemoteSyncSystemAccess::DIRECTORY];
+    $_GET = ['action'=>'connection-options'];
+    ob_start();$m->ProcessHookData();$rawOptions = ob_get_clean();
+    $options = json_decode($rawOptions, true, 32, JSON_THROW_ON_ERROR);
+    check(count($options['connections']) === 8 && !$options['lookupMesh'] && $options['keys'] === ['local','remote'],
+        'Eight structured choices replace a mesh scan while preserving the legacy picker.');
+    check(!str_contains($rawOptions,'shared-password') && !str_contains($rawOptions,'direct-user'),
+        'The browser receives only connection labels and URLs.');
+    $newKey = '@symcon/HER-TEST/domain';
+    $resolved = RemoteSyncSystemAccess::resolve(42, $newKey);
+    check($resolved['connection']['url'] === 'https://her-test.example.com:46900/api/'
+        && $resolved['connection']['pass'] === 'shared-password' && $resolved['secretsId'] === 49800,
+        'An own-domain target uses the structured URL and its source credential.');
+    check(RemoteSyncSystemAccess::resolve(42, '@symcon/BER-PROD/domain')['connection']['user'] === 'direct-user',
+        'The dedicated Berlin Production direct record takes precedence.');
+    check(invoke($m, 'InitConnectionForFolder', ['RemoteKey'=>$newKey]), 'A saved structured target initializes the sender RPC client.');
+    $directory['HER-TEST']['PW'] = 'rotated-password';
+    $GLOBALS['secret'] = json_encode($directory, JSON_THROW_ON_ERROR);
+    check(RemoteSyncSystemAccess::resolve(42, $newKey)['connection']['pass'] === 'rotated-password',
+        'Structured targets reread the source password after rotation.');
+    $directory['Duplicate'] = $directory['HER-TEST'];
+    $GLOBALS['secret'] = json_encode($directory, JSON_THROW_ON_ERROR);
+    throws(fn()=>RemoteSyncSystemAccess::resolve(42, $newKey), 'Ambiguous directory system IDs fail closed.');
+    unset($GLOBALS['secretKeys']);
     $GLOBALS['secret'] = $originalSecret;
     $_GET = ['action'=>'status'];
     $_SERVER['HTTP_COOKIE']='__Host-SECB_43='.$editor.'; __Host-SECBP_43='.$portal;

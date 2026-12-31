@@ -8,6 +8,8 @@ const {chromium} = require(process.argv[2] || 'playwright');
     let checks = 0;
     try {
         for (const width of [390, 1440]) {
+            const useDirectory = width === 390;
+            const selectedKey = useDirectory ? '@symcon/HER-TEST/domain' : 'fixture';
             const page = await browser.newPage({viewport:{width,height:900}});
             const errors = []; page.on('pageerror', error => errors.push(error.message));
             const row = {ObjectID:20001,Folder:'Fixture',Name:'Hall sensor',LocalRootID:10001,Active:true,FullHistory:false,Immediate:false,Action:false,Delete:false};
@@ -23,8 +25,10 @@ const {chromium} = require(process.argv[2] || 'playwright');
                     const data=request.postDataJSON();assert.equal(data.csrf,'fixture');
                     if (data.action === 'discover-target') {
                         gets.push('discover:' + data.key);
-                        assert.equal(data.key, 'fixture');
-                        return route.fulfill({json:{ok:true,message:{server:'Destination',type:'IPMagic',endpoint:'https://fixture.ipmagic.de/api/',folder:10002,folderName:'Receivers',secrets:10003,returnKey:!!data.reverse}}});
+                        assert.equal(data.key, selectedKey);
+                        const type = useDirectory ? 'Own domain' : 'IPMagic';
+                        const endpoint = useDirectory ? 'https://her-test.example.com:46910/api/' : 'https://fixture.ipmagic.de/api/';
+                        return route.fulfill({json:{ok:true,message:{server:'Destination',type,endpoint,folder:10002,folderName:'Receivers',secrets:10003,returnKey:!!data.reverse}}});
                     }
                     if(data.action==='pause'){config.Properties.SyncEnabled=false;revision++;}
                     if(data.action==='save'){assert.equal(data.revision,String(revision));config=data.config;revision++;}
@@ -32,7 +36,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 }
                 const action = url.searchParams.get('action');
                 if (action) gets.push(action);
-                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.18.2',capture:config.Properties.SyncEnabled,
+                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.19.0',capture:config.Properties.SyncEnabled,
                     csrf:'fixture',portal:'/hook/alarm_portal_10',connections:[{folder:'Fixture',receiver:45678,type:'Own domain',
                         endpoint:'https://example.test/api/',roots:1,activeSelections:1,lastDelivery:1798588800,lastReceiverCheck:{at:1798588860,status:'reachable'}}],idleCheckInterval:60,
                     sender:{name:'Test sender',instance:'Fixture',id:321}}});
@@ -44,9 +48,19 @@ const {chromium} = require(process.argv[2] || 'playwright');
                         Hermitage:{name:'hermitage.test:46900',type:'IPMagic'}
                     }}});
                 }
-                if (action === 'connection-options') return route.fulfill({json:{
-                    keys:['fixture','other-key','Heartbeat','Hermitage'],configured:{fixture:['Fixture']},lookupMesh:true
-                }});
+                if (action === 'connection-options') {
+                    const connections = {};
+                    if (useDirectory) {
+                        for (const id of ['BER-HB','BER-PROD','HER-PROD','HER-TEST']) {
+                            connections['@symcon/' + id + '/ipmagic'] = {name:id,type:'IPMagic',endpoint:'https://' + id.toLowerCase() + '.symcon.link/api/'};
+                            connections['@symcon/' + id + '/domain'] = {name:id,type:'Own domain',endpoint:'https://' + id.toLowerCase() + '.example.com:46910/api/'};
+                        }
+                    }
+                    return route.fulfill({json:{
+                        keys:['fixture','other-key','Heartbeat','Hermitage'],configured:{fixture:['Fixture']},
+                        connections,lookupMesh:!useDirectory
+                    }});
+                }
                 if (action === 'root-selection') return route.fulfill({json:{variables:[{id:20001,name:'Hall sensor'}]}});
                 if (action === 'delivery') return route.fulfill({json:{delivery:{lanes:[{folder:'Fixture',lane:1,normalPending:0,historyPending:2,historyBytes:812}],retry:{}},traffic:{}}});
                 if (action === 'diagnostics') return route.fulfill({json:{debug:'2026-12-30T12:00:00+00:00 [1] Fixture warning\n2026-12-30T12:01:00+00:00 [0] Fixture delivery',levels:{warning:1,info:0,error:2}}});
@@ -68,7 +82,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 return route.fulfill({contentType:'text/html',body:html.replace('__TREE_SCRIPT__',()=>script).replace('__DASHBOARD_STYLE__',()=>css)});
             });
             await page.goto('https://remote.test/hook/remote_sync_321');
-            await page.getByText('Version 1.18.2 · Capture enabled').waitFor();checks++;
+            await page.getByText('Version 1.19.0 · Capture enabled').waitFor();checks++;
             assert.deepEqual(gets,['summary']);checks++;
             assert.equal(await page.getByRole('link',{name:'Main Portal'}).getAttribute('href'),'/hook/alarm_portal_10');checks++;
             assert.ok((await page.locator('.inventory thead').innerText()).includes('Last acknowledged delivery'));checks++;
@@ -86,16 +100,23 @@ const {chromium} = require(process.argv[2] || 'playwright');
             await page.getByRole('button',{name:'Continue',exact:true}).click();
             await page.getByText('Enter a target name.').waitFor();checks++;
             await page.getByLabel('Target name',{exact:true}).fill('Wizard target');
-            await page.getByLabel('Symcon server or saved key').selectOption('fixture');
-            await page.getByText('Matching saved keys to the Password Manager mesh…').waitFor();
-            finishMesh();
-            await page.locator('#target-key optgroup[label="Symcon servers"] option[value="Heartbeat"]').waitFor({state:'attached'});checks++;
-            assert.equal(await page.locator('#target-key optgroup[label="Symcon servers"] option[value="Hermitage"]').count(),1);checks++;
+            await page.getByLabel('Symcon server or saved key').selectOption(selectedKey);
+            if (useDirectory) {
+                assert.equal(await page.locator('#target-key optgroup[label="Symcon servers"] option').count(),8);checks++;
+                assert.ok((await page.locator('#target-key option:checked').textContent()).includes('Own domain'));checks++;
+                assert.equal(gets.filter(action=>action==='connection-options').length,1);checks++;
+            } else {
+                await page.getByText('Matching saved keys to the Password Manager mesh…').waitFor();
+                finishMesh();
+                await page.locator('#target-key optgroup[label="Symcon servers"] option[value="Heartbeat"]').waitFor({state:'attached'});checks++;
+                assert.equal(await page.locator('#target-key optgroup[label="Symcon servers"] option[value="Hermitage"]').count(),1);checks++;
+            }
             assert.equal(await page.locator('#target-key optgroup[label="Other Password Manager keys"] option[value="other-key"]').count(),1);checks++;
-            assert.equal(await page.locator('#target-key').inputValue(),'fixture');checks++;
+            assert.equal(await page.locator('#target-key').inputValue(),selectedKey);checks++;
             assert.equal(gets.some(action=>action.startsWith('discover:')),false);checks++;
             await page.getByRole('button',{name:'Continue',exact:true}).click();
             await page.getByText('Verified receiver folder: Receivers (#10002).').waitFor();checks++;
+            assert.ok((await page.locator('#wizard-server').textContent()).includes(useDirectory ? 'Own domain' : 'IPMagic'));checks++;
             await page.getByLabel('Configure Password Manager for reverse actions').check();
             assert.equal(await page.getByLabel('Remote Secrets ID',{exact:true}).inputValue(),'10003');checks++;
             await page.getByRole('button',{name:'Continue',exact:true}).click();
@@ -133,7 +154,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
             assert.equal(await page.locator('#events li').count(),1);checks++;
             await page.getByRole('button',{name:'Administration',exact:true}).click();
             await page.getByRole('button',{name:'Pause capture'}).click();
-            await page.getByText('Version 1.18.2 · Capture paused').waitFor();checks++;
+            await page.getByText('Version 1.19.0 · Capture paused').waitFor();checks++;
             await page.getByRole('button',{name:'Connections',exact:true}).click();
             await page.getByRole('button',{name:'Review changes'}).click();
             await page.getByRole('button',{name:'Apply changes'}).click();
@@ -141,6 +162,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
             assert.equal(JSON.parse(config.Attributes.SyncListCache)[0].FullHistory,true);checks++;
             assert.equal(JSON.parse(config.Attributes.SyncListCache)[0].Immediate,true);checks++;
             assert.equal(JSON.parse(config.Properties.Targets)[1].RemoteSecretsID,10003);checks++;
+            assert.equal(JSON.parse(config.Properties.Targets)[1].RemoteKey,selectedKey);checks++;
             await page.getByRole('button',{name:'Variables',exact:true}).click();
             await page.locator('#variable-root').selectOption('10001');
             await page.getByLabel('Sync #20001',{exact:true}).waitFor();
