@@ -1,8 +1,16 @@
-# RemoteSync 1.22.0
+# RemoteSync 1.24.0
 
 RemoteSync mirrors IP-Symcon variables between installations. The same library contains the existing sender and the new RemoteSync Receiver companion. Upgrade the existing library on each participating installation. RemoteSync then creates and configures its receiver from the saved target, root and Secrets references.
 
 For a GitHub-based upgrade, select `main` for the existing RemoteSync library in Symcon Module Control. Keep the existing sender instance and its saved configuration. Apply the same library version to destinations during the same maintenance window.
+
+Use the [current administration and verification guide](docs/administration-1.24.0.md) for passkey access, route setup, variable options, receiver health and one-apply verification.
+
+Version 1.24.0 starts initial synchronization after **Apply route** when the sender is already enabled. A sender that was paused stays paused. **Connections** refreshes recorded health while open and shows **Waiting for first receiver check** until the first result. Saved-route folder pairs use the same explorer controls as the Add route wizard.
+
+Version 1.23.1 clears the remote destination when the server changes, preserves local selections, and shows save blockers in a **Problem / What to do** table. The Variables step can show or hide object IDs while still allowing ID search.
+
+Version 1.23.0 adds **New folder** to both folder pickers in the Folder pair step. The wizard selects the newly created category.
 
 Version 1.18.0 puts target setup under Connections with separate Status, Folder pairs and Variables views. Add target and Edit target use a wizard that lists Password Manager key names, verifies the selected Symcon server over HTTPS, and suggests receiver and Secrets IDs only where it can verify them. Target edits are staged for review. Applying a draft still requires paused capture and drained delivery. Verify saved companion remains a separate action after applying a target.
 
@@ -20,7 +28,7 @@ Version 1.20.1 shows only categories and instances in the receiver tree. Click t
 
 Version 1.21.0 shows more folders in open branches and adds New folder to the receiver picker. Create a category at the top level or inside the selected folder. Creation writes the category to the verified destination immediately and selects it in the wizard. Saving the target remains a separate step.
 
-Version 1.22.0 adds Add route. Choose the server, receiver folder, source and destination folders, and variables before applying once. The review identifies queued deliveries, pending console edits, configuration changes, and destination validation failures. Once delivery is empty, the apply operation can pause capture and save the route and its selections together. Capture remains paused after a successful apply.
+Version 1.22.0 introduced Add route, which saves the server, receiver, folder pair and variable selections together. That release left capture paused after apply. Version 1.24.0 preserves the sender’s capture state.
 
 Version 1.16.1 restores the existing receiver RPC signature for tree browsing and idle checks. Name search uses a separate receiver operation.
 

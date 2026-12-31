@@ -1,5 +1,7 @@
 # Upgrade from RemoteSync 1.13.0
 
+This page covers the migration from 1.13.0. For a current installation, use the [RemoteSync 1.24.0 administration and verification guide](administration-1.24.0.md).
+
 The sender keeps library ID `{58A6A420-5614-4161-9A31-931089943321}`, module ID `{C6D3D6A3-0442-4217-9150-70588661C02D}` and the `RS` prefix. The new RemoteSync Receiver uses prefix `RSR`. The minimum runtime is IP-Symcon 7.0 with PHP 8.2, cURL and a writable kernel data directory.
 
 ## Install the upgrade

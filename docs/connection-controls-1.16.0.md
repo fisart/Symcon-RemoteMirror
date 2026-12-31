@@ -1,5 +1,7 @@
 # RemoteSync connection controls
 
+This page describes the 1.16-era controls. See the [RemoteSync 1.24.0 administration guide](administration-1.24.0.md#maintain-a-route) for the current Folder pairs and Variables views.
+
 Open **Connections → Manage targets, folders and selections**. Starting with 1.17.0, **Manage route** also opens that editor for the selected route shown in the map and matrix. Connections is the single place to edit targets, root pairs and variable selections. The Connections summary and idle receiver check schedule remain independent of the editor.
 
 1. Add or edit the remote target using the folder name, existing Secrets key, remote script root ID and remote Secrets ID. Stage the target, drain and pause, then save. **Verify saved companion** uses the existing console setup operation and can create the receiver on the saved target. It runs only when explicitly requested.
