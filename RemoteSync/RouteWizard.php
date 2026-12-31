@@ -27,11 +27,14 @@ trait RemoteSyncRouteWizard
         $history = array_sum(array_column($delivery['lanes'], 'historyPending'));
         $blockers = [];
         if (!is_string($revision) || !hash_equals(hash('sha256', $export), $revision)) {
-            $blockers[] = 'The sender configuration changed. Reopen the wizard to review the current configuration.';
+            $blockers[] = ['problem'=>'The sender configuration changed.', 'action'=>'Reopen the wizard to use the current configuration.'];
         }
-        if (IPS_HasChanges($this->InstanceID)) $blockers[] = 'Apply or discard pending changes in the Symcon console.';
+        if (IPS_HasChanges($this->InstanceID)) {
+            $blockers[] = ['problem'=>'The Symcon console has unsaved changes.', 'action'=>'Apply or discard them in the console, then check again.'];
+        }
         if ($ordinary || $history) {
-            $blockers[] = "Delivery still has $ordinary ordinary and $history Full History items. Wait for both queues to empty.";
+            $blockers[] = ['problem'=>"Delivery still has $ordinary ordinary and $history Full History items.",
+                'action'=>'Wait for both delivery queues to empty, then check again.'];
         }
         return ['blockers' => $blockers, 'capture' => $this->ReadPropertyBoolean('SyncEnabled'),
             'ordinary' => $ordinary, 'history' => $history];
@@ -94,12 +97,13 @@ trait RemoteSyncRouteWizard
         try {
             $export = $this->ExportConfig();
             $status = $this->routeWizardReadiness($export, $body['revision'] ?? null);
-            if ($status['blockers']) {
-                if ($apply) throw new RuntimeException(implode(' ', $status['blockers']));
+            if ($status['blockers']) return $status;
+            $blocked = static function (string $problem, string $action) use ($status): array {
+                $status['blockers'][] = ['problem'=>$problem, 'action'=>$action];
                 return $status;
-            }
+            };
             if ($apply && $status['capture'] && ($body['pause'] ?? false) !== true) {
-                throw new RuntimeException('Use Pause and apply route to save while capture is enabled.');
+                return $blocked('Capture is enabled on this sender.', 'Check again, then use Pause and apply route.');
             }
             [$draft, $target, $destination, $paths] = $this->routeWizardDraft(
                 json_decode($export, true, 64, JSON_THROW_ON_ERROR), $body);
@@ -121,12 +125,34 @@ trait RemoteSyncRouteWizard
             }
             $modules = $remote('IPS_GetModuleList');
             if (!is_array($modules) || !in_array(self::RECEIVER_MODULE, array_map('strtoupper', $modules), true)) {
-                throw new RuntimeException('Install the RemoteSync library on the destination through Symcon Module Control.');
+                return $blocked("RemoteSync Receiver is missing on $server.", 'Install RemoteSync there through Symcon Module Control, then check again.');
             }
             foreach (['Receiver folder' => $target['RemoteScriptRootID'], 'Destination folder' => $destination] as $label => $folder) {
-                if (!in_array($remote('IPS_GetObject', [$folder])['ObjectType'] ?? null, [0, 1], true)) {
-                    throw new RuntimeException($label . ' is no longer an eligible container.');
+                $step = $label === 'Receiver folder' ? 'Receiver setup' : 'Folder pair';
+                try {
+                    $object = $remote('IPS_GetObject', [$folder]);
+                } catch (RuntimeException $error) {
+                    if ($error->getCode() !== -32603) {
+                        return $blocked("Could not verify $label #$folder on $server.",
+                            'Check the remote connection and its object-tree permissions, then check again.');
+                    }
+                    return $blocked("$label #$folder could not be found on $server.",
+                        "Go back to $step and select a folder from the remote tree.");
                 }
+                if (!in_array($object['ObjectType'] ?? null, [0, 1], true)) {
+                    return $blocked("$label #$folder on $server is not a category or instance.",
+                        "Go back to $step and select an eligible folder.");
+                }
+            }
+            try {
+                $functions = $remote('IPS_GetFunctionListByModuleID', [self::RECEIVER_MODULE]);
+            } catch (RuntimeException $error) {
+                return $blocked("Could not verify mapping support on $server.",
+                    'Check the selected connection and that its account can read RemoteSync module capabilities.');
+            }
+            if (!is_array($functions) || !in_array('RSR_ValidateMappingPaths', $functions, true)) {
+                return $blocked("RemoteSync on $server does not support mapping validation.",
+                    'Update RemoteSync there through Symcon Module Control, then check again.');
             }
             if ($target['RemoteSecretsID']) {
                 $adapters = $remote('IPS_GetInstanceListByModuleID', [RemoteSyncSecrets::OLD]);
@@ -142,7 +168,12 @@ trait RemoteSyncRouteWizard
             $client = $this->rpcClient;
             $setup = $this->receiverFor($target['Name'], $target, $draft);
             foreach (array_chunk($paths, 100) as $batch) {
-                $client->validateMappingPaths($setup['id'], $this->ReadAttributeString('SourceIdentity'), $batch);
+                try {
+                    $client->validateMappingPaths($setup['id'], $this->ReadAttributeString('SourceIdentity'), $batch);
+                } catch (RuntimeException $error) {
+                    return $blocked("Receiver #{$setup['id']} on $server could not validate the selected variable paths.",
+                        'Check the destination folder for conflicting objects, or choose another folder before trying again.');
+                }
             }
             $saved = $this->importNative($json, $body['revision'], ($body['pause'] ?? false) === true);
             if (!$saved['status']) {

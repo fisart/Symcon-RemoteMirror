@@ -500,7 +500,7 @@ function renderRouteWizardVariables() {
             else routeWizard.selected.delete(variable.id);
             byId('wizard-route-variable-count').textContent = routeWizard.selected.size + ' selected · ' + rows.length + ' matching';
         };
-        label.append(input, variable.name + ' #' + variable.id);
+        label.append(input, element('span', variable.name), element('span', ' #' + variable.id, 'wizard-variable-object-id'));
         return label;
     }));
     byId('wizard-route-variable-count').textContent = routeWizard.selected.size + ' selected · ' + rows.length + ' matching';
@@ -515,28 +515,44 @@ function routeWizardPayload() {
         secrets:byId('target-reverse').checked ? Number(byId('target-secrets').value) : 0, variables:[...routeWizard.selected]};
 }
 
+function showRouteWizardReview(result) {
+    routeWizard.readiness = result;
+    byId('wizard-route-issues').hidden = !result.blockers.length;
+    byId('wizard-route-blockers').replaceChildren(...result.blockers.map(({problem, action}) => {
+        const row = element('tr');
+        row.append(element('td', problem), element('td', action));
+        return row;
+    }));
+    byId('wizard-route-readiness').textContent = result.blockers.length ? 'Save is blocked.' :
+        result.capture ? 'Delivery is empty. Applying will pause this sender and leave it paused.' :
+            'Delivery is empty and capture is paused. Ready to apply.';
+}
+
+function routeWizardError(error) {
+    if (/^(Remote API rejected|Remote transport failed|Remote endpoint returned|Invalid JSON-RPC)/.test(error.message)) {
+        return {problem:'The destination server did not complete the request.',
+            action:'Verify that the selected server is reachable and that the connection has access, then check again.'};
+    }
+    return {problem:error.message, action:'Address the issue above, then check again.'};
+}
+
 async function checkRouteWizard() {
     const current = routeWizard;
     const button = byId('wizard-route-recheck');
     current.readiness = null;
     button.disabled = true;
     updateWizardSubmit();
+    byId('wizard-route-issues').hidden = true;
     byId('wizard-route-blockers').replaceChildren();
     byId('wizard-route-readiness').textContent = 'Checking the sender and destination…';
     try {
         if (draftChanges().length) throw Error('This page has a separate unsaved draft. Save or discard it before applying a new route.');
         const result = await api('review-new-route', routeWizardPayload());
         if (routeWizard !== current || wizardStep !== 5 || !byId('target-wizard').open) return;
-        current.readiness = result;
-        byId('wizard-route-blockers').replaceChildren(...result.blockers.map(message => element('li', message)));
-        byId('wizard-route-readiness').textContent = result.blockers.length ? 'Save is blocked.' :
-            result.capture ? 'Delivery is empty. Applying will pause this sender and leave it paused.' :
-                'Delivery is empty and capture is paused. Ready to apply.';
+        showRouteWizardReview(result);
     } catch (error) {
         if (routeWizard === current && wizardStep === 5) {
-            current.readiness = {blockers:[error.message]};
-            byId('wizard-route-readiness').textContent = 'Save is blocked.';
-            byId('wizard-route-blockers').replaceChildren(element('li', error.message));
+            showRouteWizardReview({blockers:[routeWizardError(error)]});
         }
     } finally {
         if (routeWizard === current) {
@@ -580,6 +596,11 @@ async function advanceRouteWizard() {
     }
     if (routeWizard.readiness?.blockers?.length !== 0) return;
     const result = await api('apply-new-route', {...routeWizardPayload(), pause:routeWizard.readiness.capture});
+    if (result.blockers?.length) {
+        showRouteWizardReview(result);
+        byId('wizard-feedback').textContent = '';
+        return;
+    }
     byId('target-wizard').close();
     config = undefined;
     treeCache.clear();
@@ -599,6 +620,11 @@ async function advanceTargetWizard() {
         if (wizardServer?.key !== remoteKey) {
             await folderReadQueue;
             const result = await api('discover-target', {key:remoteKey, folder:existing?.RemoteScriptRootID ?? 0, secrets:existing?.RemoteSecretsID ?? 0});
+            if (routeWizard && wizardServer) {
+                byId('wizard-route-destination').value = '';
+                byId('wizard-route-destination-hint').textContent = 'Choose a destination folder on the selected server.';
+                routeWizard.readiness = null;
+            }
             wizardServer = {...result, key:remoteKey};
             resetWizardFolderTree();
             byId('target-script').value = result.folder || existing?.RemoteScriptRootID || '';
@@ -925,6 +951,9 @@ for (const side of ['source','destination']) {
     byId('wizard-route-' + side).oninput = () => { byId('wizard-route-' + side + '-hint').textContent = ''; };
 }
 byId('wizard-route-variable-search').oninput = () => {routeWizard.page = 0;renderRouteWizardVariables();};
+byId('wizard-variable-object-ids').onchange = event => {
+    byId('wizard-route-variables').classList.toggle('show-object-ids', event.target.checked);
+};
 byId('wizard-route-previous').onclick = () => {routeWizard.page--;renderRouteWizardVariables();};
 byId('wizard-route-next').onclick = () => {routeWizard.page++;renderRouteWizardVariables();};
 byId('wizard-route-recheck').onclick = () => { if (!wizardPending) checkRouteWizard(); };
@@ -960,11 +989,10 @@ byId('wizard-form').onsubmit = async event => {
     try {
         await advanceTargetWizard();
     } catch (error) {
-        byId('wizard-feedback').textContent = error.message;
         if (routeWizard && wizardStep === 5) {
-            routeWizard.readiness = {blockers:[error.message]};
-            byId('wizard-route-readiness').textContent = 'Save is blocked. Check again before retrying.';
-        }
+            showRouteWizardReview({blockers:[routeWizardError(error)]});
+            byId('wizard-feedback').textContent = '';
+        } else byId('wizard-feedback').textContent = error.message;
     } finally {
         wizardPending = false;
         updateWizardSubmit();

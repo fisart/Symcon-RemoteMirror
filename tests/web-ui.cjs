@@ -60,7 +60,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                     }
                     if (data.action === 'discover-target') {
                         gets.push('discover:' + data.key);
-                        assert.equal(data.key, selectedKey);
+                        assert.ok(data.key === selectedKey || (useDirectory && data.key === '@symcon/HER-PROD/domain'));
                         const type = useDirectory ? 'Own domain' : 'IPMagic';
                         const endpoint = useDirectory ? 'https://her-test.example.com:46910/api/' : 'https://fixture.ipmagic.de/api/';
                         return route.fulfill({json:{ok:true,message:{server:'Destination',type,endpoint,folder:data.folder || 0,
@@ -68,7 +68,8 @@ const {chromium} = require(process.argv[2] || 'playwright');
                     }
                     if (data.action === 'review-new-route') {
                         return route.fulfill({json:{ok:true,message:{capture:config.Properties.SyncEnabled,
-                            blockers:newRouteBlocked ? ['Delivery still has 2 ordinary and 1 Full History items.'] : []}}});
+                            blockers:newRouteBlocked ? [{problem:'Delivery still has 2 ordinary and 1 Full History items.',
+                                action:'Wait for both delivery queues to empty, then check again.'}] : []}}});
                     }
                     if (data.action === 'apply-new-route') {
                         newRouteApplies++;
@@ -91,7 +92,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 }
                 const action = url.searchParams.get('action');
                 if (action) gets.push(action);
-                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.23.0',capture:config.Properties.SyncEnabled,
+                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.23.1',capture:config.Properties.SyncEnabled,
                     csrf:'fixture',portal:'/hook/alarm_portal_10',connections:[{folder:'Fixture',receiver:45678,type:'Own domain',
                         endpoint:'https://example.test/api/',roots:1,activeSelections:1,lastDelivery:1798588800,lastReceiverCheck:{at:1798588860,status:'reachable'}}],idleCheckInterval:60,
                     sender:{name:'Test sender',instance:'Fixture',id:321}}});
@@ -143,7 +144,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 return route.fulfill({contentType:'text/html',body:html.replace('__TREE_SCRIPT__',()=>script).replace('__DASHBOARD_STYLE__',()=>css)});
             });
             await page.goto('https://remote.test/hook/remote_sync_321');
-            await page.getByText('Version 1.23.0 · Capture enabled').waitFor();checks++;
+            await page.getByText('Version 1.23.1 · Capture enabled').waitFor();checks++;
             assert.deepEqual(gets,['summary']);checks++;
             assert.equal(await page.getByRole('link',{name:'Main Portal'}).getAttribute('href'),'/hook/alarm_portal_10');checks++;
             assert.ok((await page.locator('.inventory thead').innerText()).includes('Last acknowledged delivery'));checks++;
@@ -268,7 +269,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
             assert.equal(await page.locator('#events li').count(),1);checks++;
             await page.getByRole('button',{name:'Administration',exact:true}).click();
             await page.getByRole('button',{name:'Pause capture'}).click();
-            await page.getByText('Version 1.23.0 · Capture paused').waitFor();checks++;
+            await page.getByText('Version 1.23.1 · Capture paused').waitFor();checks++;
             await page.getByRole('button',{name:'Connections',exact:true}).click();
             await page.getByRole('button',{name:'Review changes'}).click();
             await page.getByRole('button',{name:'Apply changes'}).click();
@@ -308,9 +309,43 @@ const {chromium} = require(process.argv[2] || 'playwright');
             await page.getByRole('button',{name:'New destination',exact:true}).waitFor();checks++;
             assert.equal(await page.getByLabel('Remote destination folder ID',{exact:true}).inputValue(),'12002');checks++;
             await page.getByRole('button',{name:'Continue',exact:true}).click();
+            await page.getByRole('searchbox',{name:'Filter variables',exact:true}).fill('20001');
+            await page.getByRole('checkbox',{name:'Hall sensor',exact:true}).waitFor();checks++;
+            const showIds = page.getByRole('dialog',{name:'Add route'}).getByRole('checkbox',{name:'Show object IDs',exact:true});
+            await showIds.check();
             await page.getByRole('checkbox',{name:'Hall sensor #20001',exact:true}).check();
+            await showIds.uncheck();
+            assert.equal(await page.getByRole('checkbox',{name:'Hall sensor',exact:true}).isChecked(),true);checks++;
+            if (useDirectory) {
+                const back = page.getByRole('button',{name:'Back',exact:true});
+                const next = page.getByRole('button',{name:'Continue',exact:true});
+                const server = page.getByRole('combobox',{name:'Symcon server connection',exact:true});
+                const receiver = page.getByLabel('Receiver folder ID',{exact:true});
+                const destination = page.getByLabel('Remote destination folder ID',{exact:true});
+                for (let step=0; step<3; step++) await back.click();
+                await server.selectOption('@symcon/HER-PROD/domain');
+                await next.click();
+                await receiver.fill('10002');
+                await next.click();
+                assert.equal(await destination.inputValue(),'');checks++;
+                await page.getByText('Choose a destination folder on the selected server.',{exact:true}).waitFor();checks++;
+                assert.equal(await page.getByLabel('Local source folder ID',{exact:true}).inputValue(),'12001');checks++;
+                await next.click();
+                await page.getByText('Choose a local source folder and a remote destination folder.',{exact:true}).waitFor();checks++;
+                await back.click();
+                await back.click();
+                await server.selectOption(selectedKey);
+                await next.click();
+                await receiver.fill('10002');
+                await next.click();
+                await destination.fill('12002');
+                await next.click();
+                assert.equal(await page.getByRole('checkbox',{name:'Hall sensor',exact:true}).isChecked(),true);checks++;
+            }
             await page.getByRole('button',{name:'Continue',exact:true}).click();
-            await page.getByText('Delivery still has 2 ordinary and 1 Full History items.',{exact:true}).waitFor();checks++;
+            const blockers = page.getByRole('table',{name:'Route save blockers'});
+            await blockers.getByRole('cell',{name:'Delivery still has 2 ordinary and 1 Full History items.',exact:true}).waitFor();checks++;
+            await blockers.getByRole('cell',{name:'Wait for both delivery queues to empty, then check again.',exact:true}).waitFor();checks++;
             assert.equal(await page.getByRole('button',{name:'Pause and apply route',exact:true}).isEnabled(),false);checks++;
             assert.equal(newRouteApplies,0);checks++;
             newRouteBlocked = false;

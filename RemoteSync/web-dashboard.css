@@ -144,6 +144,9 @@ dialog::backdrop {background:#10292375}
 #wizard-create-folder {border:1px solid var(--line);border-radius:6px;padding:8px;margin:6px 0}
 .wizard-route-variables {max-height:42vh;overflow:auto;margin:8px 0}
 #target-wizard .wizard-route-variables label {display:flex;align-items:center;gap:8px;margin:0;padding:4px 2px}
+.wizard-variable-object-id {display:none;color:var(--muted)}
+.show-object-ids .wizard-variable-object-id {display:inline}
+#wizard-route-issues th,#wizard-route-issues td {white-space:normal;overflow-wrap:anywhere;vertical-align:top}
 .scroll {overflow:auto;max-width:100%}
 table {width:100%;border-collapse:collapse;text-align:left;font-size:13px}
 th,td {padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
