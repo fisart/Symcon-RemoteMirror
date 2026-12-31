@@ -398,9 +398,9 @@ require __DIR__ . '/bootstrap.php';
             'ParentID'=>$params[0] === 11008 ? 10001 : 0, 'HasChildren'=>true];
     };
     $folderPage = invoke($m, 'wizardTargetFolders', $folderMetadata, ['parent'=>10001], hrtime(true)+2_000_000_000);
-    check(count($folderCalls) === 7 && $folderPage['next'] === 11005 && count($folderPage['nodes']) === 6
-        && !$folderPage['nodes'][0]['selectable'] && $folderPage['nodes'][1]['selectable'],
-        'A folder page bounds metadata calls and lists non-folder objects without letting them be selected.');
+    check(count($folderCalls) === 7 && $folderPage['next'] === 11005 && count($folderPage['nodes']) === 5
+        && $folderPage['nodes'][0]['id'] === 11001 && $folderPage['nodes'][0]['type'] === 0,
+        'A folder page bounds metadata calls, excludes variables and keeps category type metadata.');
     $folderCalls = [];
     $folderLookup = invoke($m, 'wizardTargetFolders', $folderMetadata, ['object'=>11008], hrtime(true)+2_000_000_000);
     check($folderCalls === [['IPS_GetObject',[11008]],['IPS_GetObject',[10001]]]

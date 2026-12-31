@@ -111,6 +111,7 @@ trait RemoteSyncAdministration
             }
             return ['id' => $child, 'parent' => $object['ParentID'], 'name' => substr($object['ObjectName'], 0, 256),
                 'children' => (bool) ($object['HasChildren'] ?? false),
+                'type' => (int) ($object['ObjectType'] ?? -1),
                 'selectable' => in_array($object['ObjectType'] ?? null, [0, 1], true)];
         };
         if ($id) {
@@ -135,7 +136,8 @@ trait RemoteSyncAdministration
                 return ['nodes' => $nodes, 'next' => $cursor];
             }
             $cursor = $child;
-            $nodes[] = $describe($child);
+            $node = $describe($child);
+            if ($node['selectable']) $nodes[] = $node;
         }
         return ['nodes' => $nodes, 'next' => null];
     }
