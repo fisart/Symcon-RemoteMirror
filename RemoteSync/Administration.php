@@ -218,6 +218,16 @@ trait RemoteSyncAdministration
                     case 'apply-new-route':
                         $message = $this->routeWizard($body, $action === 'apply-new-route');
                         break;
+                    case 'create-local-source-folder':
+                        $local = static fn(string $method, array $params) => match ($method) {
+                            'IPS_GetObject' => IPS_GetObject($params[0]),
+                            'IPS_CreateCategory' => IPS_CreateCategory(),
+                            'IPS_SetName' => IPS_SetName(...$params),
+                            'IPS_SetParent' => IPS_SetParent(...$params),
+                            'IPS_DeleteCategory' => IPS_DeleteCategory($params[0]),
+                        };
+                        $message = $this->createWizardTargetFolder($local, $body);
+                        break;
                     case 'create-target-folder':
                     case 'target-folders':
                     case 'discover-target':
