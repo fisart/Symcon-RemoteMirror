@@ -393,12 +393,12 @@ require __DIR__ . '/bootstrap.php';
     $folderCalls = [];
     $folderMetadata = static function (string $method, array $params) use (&$folderCalls) {
         $folderCalls[] = [$method, $params];
-        if ($method === 'IPS_GetChildrenIDs') return range(11000,11008);
+        if ($method === 'IPS_GetChildrenIDs') return range(11000,11028);
         return ['ObjectName'=>'Object ' . $params[0], 'ObjectType'=>$params[0] === 11000 ? 2 : 0,
             'ParentID'=>$params[0] === 11008 ? 10001 : 0, 'HasChildren'=>true];
     };
     $folderPage = invoke($m, 'wizardTargetFolders', $folderMetadata, ['parent'=>10001], hrtime(true)+2_000_000_000);
-    check(count($folderCalls) === 7 && $folderPage['next'] === 11005 && count($folderPage['nodes']) === 5
+    check(count($folderCalls) === 25 && $folderPage['next'] === 11023 && count($folderPage['nodes']) === 23
         && $folderPage['nodes'][0]['id'] === 11001 && $folderPage['nodes'][0]['type'] === 0,
         'A folder page bounds metadata calls, excludes variables and keeps category type metadata.');
     $folderCalls = [];
@@ -406,6 +406,28 @@ require __DIR__ . '/bootstrap.php';
     check($folderCalls === [['IPS_GetObject',[11008]],['IPS_GetObject',[10001]]]
         && array_column($folderLookup['path'], 'id') === [10001,11008] && $folderLookup['ancestor'] === 0,
         'Object ID lookup returns the ancestor path using only exact object metadata calls.');
+    $createdFolder = [];
+    $placeFolder = true;
+    $writeFolder = static function (string $method, array $params) use (&$createdFolder, &$placeFolder) {
+        return match($method) {
+            'IPS_GetObject' => $params[0] === 10001 ? ['ObjectType'=>0] : $createdFolder,
+            'IPS_CreateCategory' => (function () use (&$createdFolder) {
+                $createdFolder = ['ObjectType'=>0,'ObjectName'=>'New category','ParentID'=>0,'HasChildren'=>false];
+                return 11030;
+            })(),
+            'IPS_SetName' => ($createdFolder['ObjectName'] = $params[1]) === $params[1],
+            'IPS_SetParent' => $placeFolder && ($createdFolder['ParentID'] = $params[1]) === $params[1],
+            'IPS_DeleteCategory' => ($createdFolder = []) === [],
+            default => throw new RuntimeException('Unexpected folder RPC.'),
+        };
+    };
+    $added = invoke($m, 'createWizardTargetFolder', $writeFolder, ['parent'=>10001,'name'=>'Receivers']);
+    check($added === ['id'=>11030,'parent'=>10001,'name'=>'Receivers'] && $createdFolder['ParentID'] === 10001,
+        'New receiver categories are created, placed and confirmed on the selected destination.');
+    $placeFolder = false;
+    throws(fn()=>invoke($m, 'createWizardTargetFolder', $writeFolder, ['parent'=>10001,'name'=>'Cannot place']),
+        'An unsuccessful move reports failure.');
+    check($createdFolder === [], 'A failed placement discards only the newly created empty category.');
     $_SERVER['HTTP_COOKIE']='__Host-SECB_43='.$editor.'; __Host-SECBP_43='.$portal;
     check(invoke($m,'sessionFingerprint',43)===$portal,'Portal session takes priority over editor session.');
     $_SERVER['HTTP_COOKIE']='__Host-SECB_43='.$editor;

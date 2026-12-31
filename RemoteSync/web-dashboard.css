@@ -141,6 +141,7 @@ dialog::backdrop {background:#10292375}
 .show-object-ids .receiver-object-id {display:inline}
 .receiver-branch-controls {padding-inline-start:24px}
 .receiver-branch-controls button {border:0;background:transparent;min-height:24px;font-size:11px;color:var(--muted)}
+#wizard-create-folder {border:1px solid var(--line);border-radius:6px;padding:8px;margin:6px 0}
 .scroll {overflow:auto;max-width:100%}
 table {width:100%;border-collapse:collapse;text-align:left;font-size:13px}
 th,td {padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}

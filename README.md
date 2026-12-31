@@ -1,4 +1,4 @@
-# RemoteSync 1.20.1
+# RemoteSync 1.21.0
 
 RemoteSync mirrors IP-Symcon variables between installations. The same library contains the existing sender and the new RemoteSync Receiver companion. Upgrade the existing library on each participating installation. RemoteSync then creates and configures its receiver from the saved target, root and Secrets references.
 
@@ -17,6 +17,8 @@ Version 1.19.1 limits Add target to Symcon server connections. Edit target still
 Version 1.20.0 opens branches inline in the receiver-folder explorer and retains loaded pages for the open picker. It prefetches one next page per visible expanded branch and reveals an object ID through its ancestor path. Only categories and instances can be selected as receiver folders.
 
 Version 1.20.1 shows only categories and instances in the receiver tree. Click the folder or instance name to select it. Show object IDs displays the optional ID column.
+
+Version 1.21.0 shows more folders in open branches and adds New folder to the receiver picker. Create a category at the top level or inside the selected folder. Creation writes the category to the verified destination immediately and selects it in the wizard. Saving the target remains a separate step.
 
 Version 1.16.1 restores the existing receiver RPC signature for tree browsing and idle checks. Name search uses a separate receiver operation.
 
