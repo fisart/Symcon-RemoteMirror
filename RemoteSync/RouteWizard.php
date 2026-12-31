@@ -102,9 +102,6 @@ trait RemoteSyncRouteWizard
                 $status['blockers'][] = ['problem'=>$problem, 'action'=>$action];
                 return $status;
             };
-            if ($apply && $status['capture'] && ($body['pause'] ?? false) !== true) {
-                return $blocked('Capture is enabled on this sender.', 'Check again, then use Pause and apply route.');
-            }
             [$draft, $target, $destination, $paths] = $this->routeWizardDraft(
                 json_decode($export, true, 64, JSON_THROW_ON_ERROR), $body);
             $json = json_encode($draft, JSON_THROW_ON_ERROR);
@@ -175,13 +172,13 @@ trait RemoteSyncRouteWizard
                         'Check the destination folder for conflicting objects, or choose another folder before trying again.');
                 }
             }
-            $saved = $this->importNative($json, $body['revision'], ($body['pause'] ?? false) === true);
+            $saved = $this->importNative($json, $body['revision'], true);
             if (!$saved['status']) {
                 throw new RuntimeException('The receiver was prepared, but the route was not saved. ' . implode(' ', $saved['messages']));
             }
             $this->rpcClient = $client;
             $this->rememberInspectionPeer($target, $setup['id']);
-            return ['name'=>$target['Name'], 'receiver'=>$setup['id']];
+            return ['name'=>$target['Name'], 'receiver'=>$setup['id'], 'capture'=>$status['capture']];
         } finally {
             IPS_SemaphoreLeave($lock);
         }

@@ -177,7 +177,7 @@ function showWizardStep(step, feedback = '') {
 
 function updateWizardSubmit() {
     const review = routeWizard && wizardStep === 5;
-    byId('stage-target').textContent = review ? routeWizard.readiness?.capture ? 'Pause and apply route' : 'Apply route' :
+    byId('stage-target').textContent = review ? 'Apply route' :
         !routeWizard && wizardStep === 3 ? 'Save target to draft' : 'Continue';
     byId('stage-target').disabled = wizardPending || !!(review && routeWizard.readiness?.blockers?.length !== 0);
 }
@@ -338,12 +338,9 @@ function renderFolderExplorer(tree) {
                 renderFolderExplorer(tree);
             });
             choose.id = 'receiver-select-' + node.id;
-            choose.className = 'receiver-folder-choice';
             choose.setAttribute('aria-pressed', String(selected));
-            const icon = element('span', null, 'receiver-folder-icon' + (node.type === 1 ? ' instance' : ''));
-            icon.setAttribute('aria-hidden', 'true');
-            choose.append(icon, title);
-            line.append(choose, element('span', '#' + node.id, 'receiver-object-id'));
+            choose.append(title);
+            line.append(explorerFolderLabel(node, choose), element('span', '#' + node.id, 'receiver-object-id'));
             list.append(row);
         }
         if (!nodes.length && branch.loaded && !branch.next && !branch.buffered) {
@@ -449,8 +446,7 @@ async function createWizardFolder(tree) {
     try {
         await queueFolderRead(tree, async () => {
             try {
-                folder = local ? await api('create-local-source-folder', {parent, name}) :
-                    await api('create-target-folder', {key:tree.connection.key, ticket:tree.connection.treeTicket, parent, name});
+                folder = await writeExplorerFolder(parent, name, local ? null : tree.connection);
             } catch (error) {
                 feedback.textContent = error.message;
             }
@@ -524,8 +520,8 @@ function showRouteWizardReview(result) {
         return row;
     }));
     byId('wizard-route-readiness').textContent = result.blockers.length ? 'Save is blocked.' :
-        result.capture ? 'Delivery is empty. Applying will pause this sender and leave it paused.' :
-            'Delivery is empty and capture is paused. Ready to apply.';
+        result.capture ? 'Ready to apply. Synchronization will start automatically for this route.' :
+            'Ready to apply. This sender is already paused.';
 }
 
 function routeWizardError(error) {
@@ -595,7 +591,7 @@ async function advanceRouteWizard() {
         return;
     }
     if (routeWizard.readiness?.blockers?.length !== 0) return;
-    const result = await api('apply-new-route', {...routeWizardPayload(), pause:routeWizard.readiness.capture});
+    const result = await api('apply-new-route', routeWizardPayload());
     if (result.blockers?.length) {
         showRouteWizardReview(result);
         byId('wizard-feedback').textContent = '';
@@ -607,7 +603,8 @@ async function advanceRouteWizard() {
     await loadConfiguration();
     await resetTargetOptions(result.name);
     await refresh();
-    byId('feedback').textContent = 'Route ' + result.name + ' saved with receiver #' + result.receiver + '. Capture is paused.';
+    byId('feedback').textContent = 'Route ' + result.name + ' saved with receiver #' + result.receiver +
+        (result.capture ? '. Synchronization is enabled.' : '. This sender is paused.');
 }
 
 async function advanceTargetWizard() {
@@ -853,10 +850,10 @@ async function searchConnectionObjects(side, query, after = 0) {
     list.replaceChildren();
     for (const path of result.paths ?? []) {
         const item = document.createElement('li');
-        item.append(treeButton(path.map(node => node.name).join(' / ') + ' #' + path.at(-1).id, () => {
+        item.append(treeButton(path.map(node => node.name).join(' / '), () => {
             list.replaceChildren();
             renderObjectPath(side, path);
-        }));
+        }), element('span', '#' + path.at(-1).id, 'receiver-object-id'));
         list.append(item);
     }
     if (result.next) {

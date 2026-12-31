@@ -67,7 +67,7 @@ trait RemoteSyncConfiguration
         return $this->importNative($JSONString, null);
     }
 
-    private function importNative(string $json, ?string $revision, bool $pauseCapture = false): array
+    private function importNative(string $json, ?string $revision, bool $preserveCapture = false): array
     {
         $lock = 'RS_Config_' . $this->InstanceID;
         if (!IPS_SemaphoreEnter($lock, 10000)) return ['status'=>false,'messages'=>['Configuration busy.']];
@@ -77,7 +77,7 @@ trait RemoteSyncConfiguration
             $d = $this->validatedConfig($json);
             $current = $this->ExportConfig();
             if ($revision !== null && !hash_equals(hash('sha256', $current), $revision)) throw new RuntimeException('Configuration changed. Refresh before saving.');
-            if ((!$pauseCapture && $this->ReadPropertyBoolean('SyncEnabled')) || IPS_HasChanges($this->InstanceID)) throw new RuntimeException('Pause capture and apply outstanding console changes before importing.');
+            if ((!$preserveCapture && $this->ReadPropertyBoolean('SyncEnabled')) || IPS_HasChanges($this->InstanceID)) throw new RuntimeException('Pause capture and apply outstanding console changes before importing.');
             foreach ($this->lanes() as $key => $lane) {
                 foreach (['RS_Lock_', 'RS_Queue_'] as $prefix) {
                     $name = $prefix . $this->InstanceID . '_' . $key;
@@ -98,10 +98,11 @@ trait RemoteSyncConfiguration
             if ($vault && !IPS_InstanceExists($vault)) throw new RuntimeException('Configured Secrets instance is missing.');
             $old = json_decode($current, true, 64, JSON_THROW_ON_ERROR);
             foreach ($d['Properties'] as $key => $value) IPS_SetProperty($this->InstanceID, $key, $value);
-            IPS_SetProperty($this->InstanceID, 'SyncEnabled', false);
+            $enabled = $preserveCapture && $old['Properties']['SyncEnabled'];
+            IPS_SetProperty($this->InstanceID, 'SyncEnabled', $enabled);
             $this->WriteAttributeString('SyncListCache', $d['Attributes']['SyncListCache']);
             IPS_ApplyChanges($this->InstanceID);
-            return ['status'=>true,'messages'=>['Imported. Resume capture when ready.']];
+            return ['status'=>true,'messages'=>[$enabled ? 'Imported. Capture is enabled.' : 'Imported. Resume capture when ready.']];
         } catch (Throwable $e) {
             if ($old !== null) {
                 foreach ($old['Properties'] as $key => $value) IPS_SetProperty($this->InstanceID, $key, $value);
