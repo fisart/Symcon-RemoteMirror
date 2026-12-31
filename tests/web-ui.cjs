@@ -23,12 +23,21 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 if(url.hostname!=='remote.test') return route.abort();
                 if (request.method()==='POST') {
                     const data=request.postDataJSON();assert.equal(data.csrf,'fixture');
+                    if (data.action === 'target-folders') {
+                        gets.push('receiver-folders');
+                        assert.equal(data.key, selectedKey);
+                        assert.equal(data.ticket, 'fixture-folder-ticket');
+                        const root = {id:10001,name:'Test categories',children:true};
+                        const folder = {id:10002,name:'Receivers',children:false};
+                        return route.fulfill({json:{ok:true,message:{nodes:data.parent || data.object ? [folder] : [root],next:null}}});
+                    }
                     if (data.action === 'discover-target') {
                         gets.push('discover:' + data.key);
                         assert.equal(data.key, selectedKey);
                         const type = useDirectory ? 'Own domain' : 'IPMagic';
                         const endpoint = useDirectory ? 'https://her-test.example.com:46910/api/' : 'https://fixture.ipmagic.de/api/';
-                        return route.fulfill({json:{ok:true,message:{server:'Destination',type,endpoint,folder:10002,folderName:'Receivers',secrets:10003,returnKey:!!data.reverse}}});
+                        return route.fulfill({json:{ok:true,message:{server:'Destination',type,endpoint,folder:data.folder || 0,
+                            treeTicket:'fixture-folder-ticket',folderName:'Receivers',secrets:10003,returnKey:!!data.reverse}}});
                     }
                     if(data.action==='pause'){config.Properties.SyncEnabled=false;revision++;}
                     if(data.action==='save'){assert.equal(data.revision,String(revision));config=data.config;revision++;}
@@ -116,7 +125,15 @@ const {chromium} = require(process.argv[2] || 'playwright');
             assert.equal(await page.locator('#target-key').inputValue(),selectedKey);checks++;
             assert.equal(gets.some(action=>action.startsWith('discover:')),false);checks++;
             await page.getByRole('button',{name:'Continue',exact:true}).click();
-            await page.getByText('Verified receiver folder: Receivers (#10002).').waitFor();checks++;
+            await page.getByText('Browse the remote tree or enter the receiver folder ID.').waitFor();checks++;
+            assert.equal(gets.includes('receiver-folders'),false);checks++;
+            await page.getByRole('button',{name:'Browse remote object tree'}).click();
+            await page.getByRole('button',{name:'Open Test categories'}).click();
+            await page.getByRole('button',{name:'Use Receivers #10002 as receiver folder'}).click();
+            assert.equal(await page.locator('#target-script').inputValue(),'10002');checks++;
+            await page.locator('#wizard-folder-id').fill('#10002');
+            await page.getByRole('button',{name:'Find folder',exact:true}).click();
+            await page.getByRole('button',{name:'Use Receivers #10002 as receiver folder'}).waitFor();checks++;
             assert.ok((await page.locator('#wizard-server').textContent()).includes(useDirectory ? 'Own domain' : 'IPMagic'));checks++;
             await page.getByLabel('Configure Password Manager for reverse actions').check();
             assert.equal(await page.getByLabel('Remote Secrets ID',{exact:true}).inputValue(),'10003');checks++;

@@ -75,6 +75,14 @@
         <p id="wizard-server" class="route-type"></p>
         <label>Receiver folder ID <input id="target-script" type="number" min="10000" max="99999"></label>
         <p id="wizard-folder-hint" class="hint"></p>
+        <button id="wizard-browse-folder" type="button" aria-expanded="false" aria-controls="wizard-folder-tree">Browse remote object tree</button>
+        <div id="wizard-folder-tree" class="tree" hidden>
+          <label>Find folder by ID <input id="wizard-folder-id" type="search" inputmode="numeric"></label>
+          <button id="wizard-find-folder" type="button">Find folder</button>
+          <nav id="wizard-folder-path" aria-label="Receiver folder path"></nav>
+          <p id="wizard-folder-status" role="status"></p>
+          <ul id="wizard-folder-list" aria-label="Remote folders"></ul>
+        </div>
         <label class="wizard-choice"><input id="target-reverse" type="checkbox"> Configure Password Manager for reverse actions</label>
         <div id="wizard-reverse" hidden>
           <label>Remote Secrets ID <input id="target-secrets" type="number" min="10000" max="99999"></label>
