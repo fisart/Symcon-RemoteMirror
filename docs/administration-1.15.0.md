@@ -1,5 +1,7 @@
 # RemoteSync 1.15.0 administration
 
+This page records the original administration release. See the [RemoteSync 1.24.0 administration guide](administration-1.24.0.md) for the current wizard, explorer, and receiver status.
+
 ## Install and configure
 
 1. Export the current configuration. Preserve the sender history and receiver data directories according to the existing backup guide. For a test sender connected to a production destination, drain pending work and pause capture before testing an upgrade.
