@@ -67,14 +67,22 @@
       <ol class="wizard-steps"><li>Name and server</li><li>Receiver setup</li><li>Review</li></ol>
       <section id="wizard-step-1">
         <label>Target name <input id="target-name" maxlength="120" autocomplete="off"></label>
-        <label>Symcon server or saved key <select id="target-key"></select></label>
+        <label><span id="target-key-label">Symcon server connection</span> <select id="target-key" aria-labelledby="target-key-label"></select></label>
         <p id="wizard-directory" class="hint" role="status"></p>
-        <p class="hint">Choose an IPMagic or own-domain connection from Symcon Systems Access Data, or select a saved key. The sender verifies the selected server when you continue.</p>
+        <p id="wizard-key-hint" class="hint"></p>
       </section>
       <section id="wizard-step-2" hidden>
         <p id="wizard-server" class="route-type"></p>
         <label>Receiver folder ID <input id="target-script" type="number" min="10000" max="99999"></label>
         <p id="wizard-folder-hint" class="hint"></p>
+        <button id="wizard-browse-folder" type="button" aria-expanded="false" aria-controls="wizard-folder-tree">Browse remote object tree</button>
+        <div id="wizard-folder-tree" class="tree" hidden>
+          <label>Find folder by ID <input id="wizard-folder-id" type="search" inputmode="numeric"></label>
+          <button id="wizard-find-folder" type="button">Find folder</button>
+          <nav id="wizard-folder-path" aria-label="Receiver folder path"></nav>
+          <p id="wizard-folder-status" role="status"></p>
+          <ul id="wizard-folder-list" aria-label="Remote folders"></ul>
+        </div>
         <label class="wizard-choice"><input id="target-reverse" type="checkbox"> Configure Password Manager for reverse actions</label>
         <div id="wizard-reverse" hidden>
           <label>Remote Secrets ID <input id="target-secrets" type="number" min="10000" max="99999"></label>

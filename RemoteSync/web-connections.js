@@ -7,6 +7,7 @@ let wizardStep = 1;
 let wizardServer;
 let wizardPending = false;
 let wizardOpening = 0;
+let folderRequest = 0;
 const systemConnectionLabels = new Map();
 
 function connectionRoots() {
@@ -81,8 +82,14 @@ async function openTargetWizard(edit = false) {
     byId('target-reverse').checked = !!target?.RemoteSecretsID;
     byId('wizard-reverse').hidden = !byId('target-reverse').checked;
     byId('wizard-title').textContent = edit ? 'Edit target' : 'Add target';
-    byId('target-key').replaceChildren(new Option('Choose a Password Manager key', ''));
+    byId('target-key-label').textContent = edit ? 'Symcon server or saved key' : 'Symcon server connection';
+    byId('wizard-key-hint').textContent = edit
+        ? 'Choose a Symcon connection or a saved key. The sender verifies the selected server when you continue.'
+        : 'Choose an IPMagic or own-domain Symcon connection. The sender verifies the selected server when you continue.';
+    const placeholder = edit ? 'Choose a Password Manager key' : 'Choose a Symcon connection';
+    byId('target-key').replaceChildren(new Option(placeholder, ''));
     wizardServer = undefined;
+    resetWizardFolderTree();
     wizardPending = true;
     const opening = ++wizardOpening;
     byId('wizard-directory').textContent = '';
@@ -107,19 +114,20 @@ async function openTargetWizard(edit = false) {
             for (const name of names) {
                 const configured = Object.hasOwn(result.configured ?? {}, name) ? result.configured[name] : [];
                 const server = Object.hasOwn(servers, name) ? servers[name] : null;
+                const symcon = !connections.length && (server || configured.length);
+                if (!edit && !symcon) continue;
                 const detail = server ? server.name + ' · ' + server.type : [...new Set(configured)].join(', ');
-                groups[!connections.length && (server || configured.length) ? 0 : 1]
-                    .append(new Option(detail ? name + ' · ' + detail : name, name));
+                groups[symcon ? 0 : 1].append(new Option(detail ? name + ' · ' + detail : name, name));
             }
             const picker = byId('target-key');
-            picker.replaceChildren(new Option('Choose a Password Manager key', ''), ...groups.filter(group => group.children.length));
-            if (selected && ![...picker.options].some(option => option.value === selected)) {
+            picker.replaceChildren(new Option(placeholder, ''), ...groups.filter(group => group.children.length));
+            if (edit && selected && ![...picker.options].some(option => option.value === selected)) {
                 picker.append(new Option(selected + ' · Currently unavailable', selected));
             }
             picker.value = selected ?? '';
         };
         renderKeys(result.servers ?? {}, target?.RemoteKey);
-        byId('wizard-feedback').textContent = names.length || connections.length ? '' : 'Password Manager returned no connections or keys.';
+        byId('wizard-feedback').textContent = '';
         if (result.lookupMesh) {
             byId('wizard-directory').textContent = 'Matching saved keys to the Password Manager mesh…';
             read('connection-options', {mesh:1}).then(({servers}) => {
@@ -128,8 +136,11 @@ async function openTargetWizard(edit = false) {
             }).catch(() => {
                 // Keys remain selectable if the directory is unavailable.
             }).finally(() => {
-                if (opening === wizardOpening) byId('wizard-directory').textContent = '';
+                if (opening === wizardOpening) byId('wizard-directory').textContent = byId('target-key').options.length > 1
+                    ? '' : 'No Symcon server connections are available.';
             });
+        } else if (byId('target-key').options.length === 1) {
+            byId('wizard-directory').textContent = edit ? 'No saved connections or keys are available.' : 'No Symcon server connections are available.';
         }
     } catch (error) {
         byId('wizard-feedback').textContent = error.message;
@@ -152,6 +163,54 @@ function showWizardStep(step, feedback = '') {
     byId('wizard-feedback').textContent = feedback;
 }
 
+function resetWizardFolderTree() {
+    folderRequest++;
+    byId('wizard-folder-tree').hidden = true;
+    byId('wizard-browse-folder').setAttribute('aria-expanded', 'false');
+    byId('wizard-folder-id').value = '';
+    byId('wizard-folder-list').replaceChildren();
+}
+
+async function loadWizardFolderTree(path = [], after = 0, object = 0) {
+    const requested = ++folderRequest;
+    const connection = wizardServer;
+    const current = () => requested === folderRequest && connection === wizardServer &&
+        byId('target-wizard').open && wizardStep === 2 && !byId('wizard-folder-tree').hidden;
+    const list = byId('wizard-folder-list');
+    const message = byId('wizard-folder-status');
+    const parent = path.at(-1)?.id ?? 0;
+    byId('wizard-folder-path').replaceChildren(treeButton('Top level', () => loadWizardFolderTree()));
+    for (const [index, node] of path.entries()) {
+        byId('wizard-folder-path').append(' / ', treeButton(node.name, () => loadWizardFolderTree(path.slice(0, index + 1))));
+    }
+    list.replaceChildren();
+    message.textContent = 'Loading remote folders…';
+    try {
+        const page = await api('target-folders', {key:connection.key, ticket:connection.treeTicket, parent, after, object});
+        if (!current()) return;
+        for (const node of page.nodes) {
+            const row = element('li', node.name + ' #' + node.id);
+            if (node.children) row.append(' ', treeButton('Open ' + node.name, () => loadWizardFolderTree([...path, node])));
+            const choose = treeButton('Use as receiver folder', () => {
+                byId('target-script').value = node.id;
+                byId('wizard-folder-hint').textContent = 'Selected receiver folder: ' + node.name + ' (#' + node.id + ').';
+                byId('target-script').focus();
+            });
+            choose.setAttribute('aria-label', 'Use ' + node.name + ' #' + node.id + ' as receiver folder');
+            row.append(' ', choose);
+            list.append(row);
+        }
+        if (page.next) {
+            const row = element('li');
+            row.append(treeButton('Next page', () => loadWizardFolderTree(path, page.next)));
+            list.append(row);
+        }
+        message.textContent = page.nodes.length ? '' : object ? 'No eligible folder found for that ID.' : 'No eligible folders on this page.';
+    } catch (error) {
+        if (current()) message.textContent = error.message;
+    }
+}
+
 function validateTargetName(name) {
     const targets = connectionTargets();
     if (!name) throw Error('Enter a target name.');
@@ -165,12 +224,13 @@ async function advanceTargetWizard() {
     const name = byId('target-name').value.trim();
     const remoteKey = byId('target-key').value;
     validateTargetName(name);
-    if (!remoteKey) throw Error('Choose a Password Manager key.');
+    if (!remoteKey) throw Error(editableTarget ? 'Choose a Symcon server or saved key.' : 'Choose a Symcon server connection.');
     const existing = connectionTargets().find(target => target.Name === editableTarget && target.RemoteKey === remoteKey);
     if (wizardStep === 1) {
         if (wizardServer?.key !== remoteKey) {
             const result = await api('discover-target', {key:remoteKey, folder:existing?.RemoteScriptRootID ?? 0, secrets:existing?.RemoteSecretsID ?? 0});
             wizardServer = {...result, key:remoteKey};
+            resetWizardFolderTree();
             byId('target-script').value = result.folder || existing?.RemoteScriptRootID || '';
             byId('target-secrets').value = result.secrets || existing?.RemoteSecretsID || '';
             byId('target-reverse').checked = !!existing?.RemoteSecretsID;
@@ -178,7 +238,7 @@ async function advanceTargetWizard() {
             byId('wizard-server').textContent = [result.server, result.type, result.endpoint].join(' · ');
             byId('wizard-folder-hint').textContent = result.folder
                 ? 'Verified receiver folder: ' + result.folderName + ' (#' + result.folder + ').'
-                : 'No unique receiver folder could be verified. Enter the destination folder or category ID.';
+                : 'Browse the remote tree or enter the receiver folder ID.';
         }
         showWizardStep(2);
         byId('target-script').focus();
@@ -461,6 +521,25 @@ byId('wizard-close').onclick = () => { if (!wizardPending) byId('target-wizard')
 byId('target-wizard').oncancel = event => { if (wizardPending) event.preventDefault(); };
 byId('wizard-back').onclick = () => { if (!wizardPending) showWizardStep(wizardStep - 1); };
 byId('target-reverse').onchange = () => { byId('wizard-reverse').hidden = !byId('target-reverse').checked; };
+byId('wizard-browse-folder').onclick = () => {
+    const tree = byId('wizard-folder-tree');
+    tree.hidden = !tree.hidden;
+    byId('wizard-browse-folder').setAttribute('aria-expanded', String(!tree.hidden));
+    if (!tree.hidden) loadWizardFolderTree();
+};
+byId('wizard-find-folder').onclick = () => {
+    const query = byId('wizard-folder-id').value.trim().replace(/^#\s*/, '');
+    if (!/^\d{1,5}$/.test(query) || Number(query) < 10000) {
+        byId('wizard-folder-status').textContent = 'Enter a receiver folder ID.';
+        return;
+    }
+    loadWizardFolderTree([], 0, Number(query));
+};
+byId('wizard-folder-id').onkeydown = event => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    byId('wizard-find-folder').click();
+};
 byId('wizard-form').onsubmit = async event => {
     event.preventDefault();
     if (wizardPending) return;

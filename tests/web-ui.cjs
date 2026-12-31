@@ -23,12 +23,21 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 if(url.hostname!=='remote.test') return route.abort();
                 if (request.method()==='POST') {
                     const data=request.postDataJSON();assert.equal(data.csrf,'fixture');
+                    if (data.action === 'target-folders') {
+                        gets.push('receiver-folders');
+                        assert.equal(data.key, selectedKey);
+                        assert.equal(data.ticket, 'fixture-folder-ticket');
+                        const root = {id:10001,name:'Test categories',children:true};
+                        const folder = {id:10002,name:'Receivers',children:false};
+                        return route.fulfill({json:{ok:true,message:{nodes:data.parent || data.object ? [folder] : [root],next:null}}});
+                    }
                     if (data.action === 'discover-target') {
                         gets.push('discover:' + data.key);
                         assert.equal(data.key, selectedKey);
                         const type = useDirectory ? 'Own domain' : 'IPMagic';
                         const endpoint = useDirectory ? 'https://her-test.example.com:46910/api/' : 'https://fixture.ipmagic.de/api/';
-                        return route.fulfill({json:{ok:true,message:{server:'Destination',type,endpoint,folder:10002,folderName:'Receivers',secrets:10003,returnKey:!!data.reverse}}});
+                        return route.fulfill({json:{ok:true,message:{server:'Destination',type,endpoint,folder:data.folder || 0,
+                            treeTicket:'fixture-folder-ticket',folderName:'Receivers',secrets:10003,returnKey:!!data.reverse}}});
                     }
                     if(data.action==='pause'){config.Properties.SyncEnabled=false;revision++;}
                     if(data.action==='save'){assert.equal(data.revision,String(revision));config=data.config;revision++;}
@@ -36,7 +45,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 }
                 const action = url.searchParams.get('action');
                 if (action) gets.push(action);
-                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.19.0',capture:config.Properties.SyncEnabled,
+                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.19.1',capture:config.Properties.SyncEnabled,
                     csrf:'fixture',portal:'/hook/alarm_portal_10',connections:[{folder:'Fixture',receiver:45678,type:'Own domain',
                         endpoint:'https://example.test/api/',roots:1,activeSelections:1,lastDelivery:1798588800,lastReceiverCheck:{at:1798588860,status:'reachable'}}],idleCheckInterval:60,
                     sender:{name:'Test sender',instance:'Fixture',id:321}}});
@@ -82,7 +91,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 return route.fulfill({contentType:'text/html',body:html.replace('__TREE_SCRIPT__',()=>script).replace('__DASHBOARD_STYLE__',()=>css)});
             });
             await page.goto('https://remote.test/hook/remote_sync_321');
-            await page.getByText('Version 1.19.0 · Capture enabled').waitFor();checks++;
+            await page.getByText('Version 1.19.1 · Capture enabled').waitFor();checks++;
             assert.deepEqual(gets,['summary']);checks++;
             assert.equal(await page.getByRole('link',{name:'Main Portal'}).getAttribute('href'),'/hook/alarm_portal_10');checks++;
             assert.ok((await page.locator('.inventory thead').innerText()).includes('Last acknowledged delivery'));checks++;
@@ -95,12 +104,12 @@ const {chromium} = require(process.argv[2] || 'playwright');
             assert.deepEqual(gets,['summary']);checks++;
             await page.getByRole('button',{name:'Open setup',exact:true}).click();
             await page.getByRole('button',{name:'Add target',exact:true}).click();
-            await page.locator('#target-key option[value=fixture]').waitFor({state:'attached'});
+            await page.locator('#target-key option').filter({hasText:useDirectory ? 'HER-TEST · Own domain' : 'fixture · Fixture'}).waitFor({state:'attached'});
             assert.deepEqual(gets.slice(0,3),['summary','configuration','connection-options']);checks++;
             await page.getByRole('button',{name:'Continue',exact:true}).click();
             await page.getByText('Enter a target name.').waitFor();checks++;
             await page.getByLabel('Target name',{exact:true}).fill('Wizard target');
-            await page.getByLabel('Symcon server or saved key').selectOption(selectedKey);
+            await page.getByRole('combobox',{name:'Symcon server connection',exact:true}).selectOption(selectedKey);
             if (useDirectory) {
                 assert.equal(await page.locator('#target-key optgroup[label="Symcon servers"] option').count(),8);checks++;
                 assert.ok((await page.locator('#target-key option:checked').textContent()).includes('Own domain'));checks++;
@@ -111,11 +120,20 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 await page.locator('#target-key optgroup[label="Symcon servers"] option[value="Heartbeat"]').waitFor({state:'attached'});checks++;
                 assert.equal(await page.locator('#target-key optgroup[label="Symcon servers"] option[value="Hermitage"]').count(),1);checks++;
             }
-            assert.equal(await page.locator('#target-key optgroup[label="Other Password Manager keys"] option[value="other-key"]').count(),1);checks++;
+            assert.equal(await page.locator('#target-key optgroup[label="Other Password Manager keys"]').count(),0);checks++;
+            assert.equal(await page.locator('#target-key option[value="other-key"]').count(),0);checks++;
             assert.equal(await page.locator('#target-key').inputValue(),selectedKey);checks++;
             assert.equal(gets.some(action=>action.startsWith('discover:')),false);checks++;
             await page.getByRole('button',{name:'Continue',exact:true}).click();
-            await page.getByText('Verified receiver folder: Receivers (#10002).').waitFor();checks++;
+            await page.getByText('Browse the remote tree or enter the receiver folder ID.').waitFor();checks++;
+            assert.equal(gets.includes('receiver-folders'),false);checks++;
+            await page.getByRole('button',{name:'Browse remote object tree'}).click();
+            await page.getByRole('button',{name:'Open Test categories'}).click();
+            await page.getByRole('button',{name:'Use Receivers #10002 as receiver folder'}).click();
+            assert.equal(await page.locator('#target-script').inputValue(),'10002');checks++;
+            await page.locator('#wizard-folder-id').fill('#10002');
+            await page.getByRole('button',{name:'Find folder',exact:true}).click();
+            await page.getByRole('button',{name:'Use Receivers #10002 as receiver folder'}).waitFor();checks++;
             assert.ok((await page.locator('#wizard-server').textContent()).includes(useDirectory ? 'Own domain' : 'IPMagic'));checks++;
             await page.getByLabel('Configure Password Manager for reverse actions').check();
             assert.equal(await page.getByLabel('Remote Secrets ID',{exact:true}).inputValue(),'10003');checks++;
@@ -128,6 +146,11 @@ const {chromium} = require(process.argv[2] || 'playwright');
             await page.getByText('Add target Wizard target',{exact:true}).waitFor();checks++;
             await page.getByRole('button',{name:'Back to setup'}).click();
             await page.locator('#setup-targets button').filter({hasText:'Fixture'}).click();
+            await page.getByText('Target actions',{exact:true}).click();
+            await page.getByRole('button',{name:'Edit target',exact:true}).click();
+            await page.locator('#target-key option[value="other-key"]').waitFor({state:'attached'});checks++;
+            assert.equal(await page.getByRole('combobox',{name:'Symcon server or saved key',exact:true}).inputValue(),'fixture');checks++;
+            await page.getByRole('button',{name:'Close wizard',exact:true}).click();
             await page.getByRole('button',{name:'Folder pairs',exact:true}).click();
             await page.getByRole('button',{name:'Expand Hall',exact:true}).waitFor();checks++;
             assert.equal(gets.includes('tree:remote'),false);checks++;
@@ -154,7 +177,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
             assert.equal(await page.locator('#events li').count(),1);checks++;
             await page.getByRole('button',{name:'Administration',exact:true}).click();
             await page.getByRole('button',{name:'Pause capture'}).click();
-            await page.getByText('Version 1.19.0 · Capture paused').waitFor();checks++;
+            await page.getByText('Version 1.19.1 · Capture paused').waitFor();checks++;
             await page.getByRole('button',{name:'Connections',exact:true}).click();
             await page.getByRole('button',{name:'Review changes'}).click();
             await page.getByRole('button',{name:'Apply changes'}).click();

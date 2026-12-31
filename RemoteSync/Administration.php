@@ -96,6 +96,38 @@ trait RemoteSyncAdministration
             IPS_ApplyChanges($this->InstanceID);
         } finally { IPS_SemaphoreLeave($lock); }
     }
+    private function wizardTargetFolders(callable $remote, array $body, int $deadline): array
+    {
+        $parent = $body['parent'] ?? 0;
+        $after = $body['after'] ?? 0;
+        $id = $body['object'] ?? 0;
+        foreach ([$parent, $after, $id] as $value) {
+            if (!is_int($value) || $value < 0 || $value > 99999) throw new RuntimeException('Invalid receiver folder ID.');
+        }
+        if ($id) {
+            $children = [$id];
+        } else {
+            $children = $remote('IPS_GetChildrenIDs', [$parent]);
+            if (!is_array($children)) throw new RuntimeException('The destination did not return a folder list.');
+            $children = array_filter($children, static fn($child): bool => is_int($child) && $child > $after && $child <= 99999);
+            sort($children, SORT_NUMERIC);
+        }
+        $nodes = [];
+        $cursor = 0;
+        foreach ($children as $index => $child) {
+            if ($index === 6 || hrtime(true) >= $deadline) {
+                if (!$cursor) throw new RuntimeException('The destination took too long to return folders. Try again.');
+                return ['nodes' => $nodes, 'next' => $cursor];
+            }
+            $object = $remote('IPS_GetObject', [$child]);
+            $cursor = $child;
+            if (!in_array($object['ObjectType'] ?? null, [0, 1], true)) continue;
+            $nodes[] = ['id' => $child, 'name' => substr((string) $object['ObjectName'], 0, 256),
+                'children' => (bool) $object['HasChildren']];
+        }
+        return ['nodes' => $nodes, 'next' => null];
+    }
+
     public function ProcessHookData()
     {
         header('Cache-Control: no-store');header('X-Content-Type-Options: nosniff');header('Referrer-Policy: no-referrer');header('X-Frame-Options: DENY');
@@ -121,6 +153,7 @@ trait RemoteSyncAdministration
                         $this->validateWebMappingPaths($this->validatedConfig($json));
                         $r=$this->importNative($json,$body['revision']);if(!$r['status'])throw new RuntimeException(implode(' ',$r['messages']));$message=implode(' ',$r['messages']);break;
                     case 'validate':$message=json_decode($this->ValidateConfigurationBackup(json_encode($body['config']??null,JSON_THROW_ON_ERROR)),true);break;
+                    case 'target-folders':
                     case 'discover-target':
                         $id = $this->ReadPropertyInteger('LocalPasswordModuleID');
                         $key = $body['key'] ?? null;
@@ -144,10 +177,22 @@ trait RemoteSyncAdministration
                                     if (hrtime(true) >= $deadline) throw new RuntimeException('Target discovery time limit reached.');
                                     return RemoteSyncConnectionV2::call($connection, $method, $params, 2, null, true);
                                 };
-                                $server = $remote('IPS_GetName', [0]);
-                                if (!is_string($server) || $server === '') throw new RuntimeException('Invalid server name.');
+                                if ($action === 'discover-target') {
+                                    $server = $remote('IPS_GetName', [0]);
+                                    if (!is_string($server) || $server === '') throw new RuntimeException('Invalid server name.');
+                                }
                             } catch (Throwable $e) {
                                 throw new RuntimeException('Could not verify this key as a Symcon HTTPS connection. Check the saved endpoint and API permissions.');
+                            }
+                            $treeTicket = hash_hmac('sha256',
+                                json_encode(['wizard-folders', $id, $key, $connection['url'], $body['csrf']], JSON_THROW_ON_ERROR),
+                                $this->ReadAttributeString('WebCSRFKey'));
+                            if ($action === 'target-folders') {
+                                if (!is_string($body['ticket'] ?? null) || !hash_equals($treeTicket, $body['ticket'])) {
+                                    throw new RuntimeException('Verify the selected server again before browsing.');
+                                }
+                                $message = $this->wizardTargetFolders($remote, $body, $deadline);
+                                break;
                             }
                             if ($resolved['server'] !== '' && $resolved['server'] !== $server) {
                                 throw new RuntimeException('The destination reports a different name from Symcon Systems Access Data.');
@@ -155,6 +200,7 @@ trait RemoteSyncAdministration
                             $host = parse_url($connection['url'], PHP_URL_HOST);
                             $message = ['server' => $server, 'endpoint' => $connection['url'],
                                 'type' => preg_match($wizardIpMagic, $host) ? 'IPMagic' : 'Own domain',
+                                'treeTicket' => $treeTicket,
                                 'folder' => 0, 'folderName' => '', 'secrets' => 0, 'returnKey' => false];
                             $saved = array_filter(json_decode($this->ReadPropertyString('Targets'), true, 32, JSON_THROW_ON_ERROR),
                                 static fn(array $target): bool => $target['RemoteKey'] === $key);
