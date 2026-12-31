@@ -131,7 +131,7 @@ trait RemoteSyncAdministration
         $nodes = [];
         $cursor = 0;
         foreach ($children as $index => $child) {
-            if ($index === 6 || hrtime(true) >= $deadline) {
+            if ($index === 24 || hrtime(true) >= $deadline) {
                 if (!$cursor) throw new RuntimeException('The destination took too long to return folders. Try again.');
                 return ['nodes' => $nodes, 'next' => $cursor];
             }
@@ -140,6 +140,48 @@ trait RemoteSyncAdministration
             if ($node['selectable']) $nodes[] = $node;
         }
         return ['nodes' => $nodes, 'next' => null];
+    }
+
+    private function createWizardTargetFolder(callable $remote, array $body): array
+    {
+        $parent = $body['parent'] ?? null;
+        $name = $body['name'] ?? null;
+        if (!is_int($parent) || ($parent !== 0 && ($parent < 10000 || $parent > 99999)) ||
+            !is_string($name) || trim($name) === '' || strlen(trim($name)) > 128 || preg_match('/[\x00-\x1f\x7f]/', $name)) {
+            throw new RuntimeException('Choose a parent and enter a folder name of at most 128 bytes.');
+        }
+        $name = trim($name);
+        if ($parent && !in_array($remote('IPS_GetObject', [$parent])['ObjectType'] ?? null, [0, 1], true)) {
+            throw new RuntimeException('The parent must be an existing category or instance.');
+        }
+        $id = $remote('IPS_CreateCategory', []);
+        if (!is_int($id) || $id < 10000 || $id > 99999) throw new RuntimeException('The destination did not return a new category ID.');
+        $created = ['id' => $id, 'parent' => $parent, 'name' => $name];
+        $defaultName = null;
+        $matches = static fn($object): bool => ($object['ObjectType'] ?? null) === 0
+            && ($object['ParentID'] ?? null) === $parent && ($object['ObjectName'] ?? null) === $name;
+        try {
+            $defaultName = $remote('IPS_GetObject', [$id])['ObjectName'] ?? null;
+            if ($remote('IPS_SetName', [$id, $name]) !== true ||
+                ($parent && $remote('IPS_SetParent', [$id, $parent]) !== true) ||
+                !$matches($remote('IPS_GetObject', [$id]))) {
+                throw new RuntimeException('Folder setup failed.');
+            }
+            return $created;
+        } catch (Throwable $e) {
+            try {
+                $object = $remote('IPS_GetObject', [$id]);
+                if ($matches($object)) return $created;
+                $owned = ($object['ObjectType'] ?? null) === 0 && ($object['HasChildren'] ?? null) === false
+                    && in_array($object['ObjectName'] ?? null, array_filter([$defaultName, $name], 'is_string'), true)
+                    && in_array($object['ParentID'] ?? null, [0, $parent], true);
+                $removed = $owned && $remote('IPS_DeleteCategory', [$id]) === true;
+            } catch (Throwable $rollback) {
+                $removed = false;
+            }
+            if ($removed) throw new RuntimeException('The folder could not be placed under the chosen parent. The incomplete folder was removed.');
+            throw new RuntimeException('Folder #' . $id . ' was created but its placement could not be verified. Check it on the destination before retrying.');
+        }
     }
 
     public function ProcessHookData()
@@ -167,6 +209,7 @@ trait RemoteSyncAdministration
                         $this->validateWebMappingPaths($this->validatedConfig($json));
                         $r=$this->importNative($json,$body['revision']);if(!$r['status'])throw new RuntimeException(implode(' ',$r['messages']));$message=implode(' ',$r['messages']);break;
                     case 'validate':$message=json_decode($this->ValidateConfigurationBackup(json_encode($body['config']??null,JSON_THROW_ON_ERROR)),true);break;
+                    case 'create-target-folder':
                     case 'target-folders':
                     case 'discover-target':
                         $id = $this->ReadPropertyInteger('LocalPasswordModuleID');
@@ -186,7 +229,7 @@ trait RemoteSyncAdministration
                             try {
                                 $resolved = RemoteSyncSystemAccess::resolve($id, $key);
                                 $connection = $resolved['connection'];
-                                $deadline = hrtime(true) + 3_000_000_000;
+                                $deadline = hrtime(true) + ($action === 'create-target-folder' ? 12_000_000_000 : 3_000_000_000);
                                 $remote = static function (string $method, array $params = []) use ($connection, $deadline) {
                                     if (hrtime(true) >= $deadline) throw new RuntimeException('Target discovery time limit reached.');
                                     return RemoteSyncConnectionV2::call($connection, $method, $params, 2, null, true);
@@ -201,11 +244,13 @@ trait RemoteSyncAdministration
                             $treeTicket = hash_hmac('sha256',
                                 json_encode(['wizard-folders', $id, $key, $connection['url'], $body['csrf']], JSON_THROW_ON_ERROR),
                                 $this->ReadAttributeString('WebCSRFKey'));
-                            if ($action === 'target-folders') {
+                            if ($action !== 'discover-target') {
                                 if (!is_string($body['ticket'] ?? null) || !hash_equals($treeTicket, $body['ticket'])) {
-                                    throw new RuntimeException('Verify the selected server again before browsing.');
+                                    throw new RuntimeException('Verify the selected server again before using the remote tree.');
                                 }
-                                $message = $this->wizardTargetFolders($remote, $body, $deadline);
+                                $message = $action === 'create-target-folder'
+                                    ? $this->createWizardTargetFolder($remote, $body)
+                                    : $this->wizardTargetFolders($remote, $body, $deadline);
                                 break;
                             }
                             if ($resolved['server'] !== '' && $resolved['server'] !== $server) {

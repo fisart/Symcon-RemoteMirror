@@ -80,6 +80,13 @@
           <label>Find folder by ID <input id="wizard-folder-id" type="search" inputmode="numeric"></label>
           <button id="wizard-find-folder" type="button">Find folder</button>
           <label><input id="wizard-show-object-ids" type="checkbox"> Show object IDs</label>
+          <button id="wizard-new-folder" type="button" aria-expanded="false" aria-controls="wizard-create-folder">New folder</button>
+          <div id="wizard-create-folder" hidden>
+            <label>New folder name <input id="wizard-new-folder-name" maxlength="128" autocomplete="off"></label>
+            <label><span id="wizard-new-folder-parent-label">Create under</span> <select id="wizard-new-folder-parent" aria-labelledby="wizard-new-folder-parent-label"></select></label>
+            <button id="wizard-create-folder-btn" type="button">Create on remote server</button>
+            <p id="wizard-create-folder-status" role="status"></p>
+          </div>
           <p id="wizard-folder-status" role="status"></p>
           <ul id="wizard-folder-list" aria-label="Remote object tree"></ul>
         </div>
