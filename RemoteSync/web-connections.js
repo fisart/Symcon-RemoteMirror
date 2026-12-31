@@ -7,6 +7,7 @@ let wizardStep = 1;
 let wizardServer;
 let wizardPending = false;
 let wizardOpening = 0;
+let routeWizard;
 let folderExplorer;
 let folderReadQueue = Promise.resolve();
 const receiverBranchPreviewSize = 36;
@@ -74,8 +75,17 @@ function renderSetup() {
     renderDraft();
 }
 
-async function openTargetWizard(edit = false) {
+async function openTargetWizard(edit = false, addRoute = false) {
     if (wizardPending) return;
+    routeWizard = addRoute ? {revision, source:0, variables:[], selected:new Set(), page:0, readiness:null} : undefined;
+    for (const field of ['source','destination']) {
+        byId('wizard-route-' + field).value = '';
+        byId('wizard-route-' + field + '-hint').textContent = '';
+    }
+    byId('wizard-target-only-review').hidden = addRoute;
+    byId('wizard-route-pair').hidden = !addRoute;
+    byId('wizard-step-3-label').textContent = addRoute ? 'Folder pair' : 'Review';
+    byId('wizard-step-4-label').hidden = byId('wizard-step-5-label').hidden = !addRoute;
     editableTarget = edit ? byId('tree-route').value : '';
     const target = connectionTargets().find(value => value.Name === editableTarget);
     byId('target-name').value = target?.Name ?? '';
@@ -83,7 +93,7 @@ async function openTargetWizard(edit = false) {
     byId('target-secrets').value = target?.RemoteSecretsID || '';
     byId('target-reverse').checked = !!target?.RemoteSecretsID;
     byId('wizard-reverse').hidden = !byId('target-reverse').checked;
-    byId('wizard-title').textContent = edit ? 'Edit target' : 'Add target';
+    byId('wizard-title').textContent = addRoute ? 'Add route' : edit ? 'Edit target' : 'Add target';
     byId('target-key-label').textContent = edit ? 'Symcon server or saved key' : 'Symcon server connection';
     byId('wizard-key-hint').textContent = edit
         ? 'Choose a Symcon connection or a saved key. The sender verifies the selected server when you continue.'
@@ -153,7 +163,7 @@ async function openTargetWizard(edit = false) {
 }
 
 function showWizardStep(step, feedback = '') {
-    if (wizardStep === 2 && step !== 2) resetWizardFolderTree();
+    if (wizardStep !== step && folderExplorer) resetWizardFolderTree();
     wizardStep = step;
     for (const [index, label] of [...document.querySelectorAll('.wizard-steps li')].entries()) {
         byId('wizard-step-' + (index + 1)).hidden = index + 1 !== step;
@@ -161,16 +171,24 @@ function showWizardStep(step, feedback = '') {
         else label.removeAttribute('aria-current');
     }
     byId('wizard-back').hidden = step === 1;
-    byId('stage-target').textContent = step === 3 ? 'Save target to draft' : 'Continue';
-    byId('stage-target').disabled = wizardPending;
+    updateWizardSubmit();
     byId('wizard-feedback').textContent = feedback;
+}
+
+function updateWizardSubmit() {
+    const review = routeWizard && wizardStep === 5;
+    byId('stage-target').textContent = review ? routeWizard.readiness?.capture ? 'Pause and apply route' : 'Apply route' :
+        !routeWizard && wizardStep === 3 ? 'Save target to draft' : 'Continue';
+    byId('stage-target').disabled = wizardPending || !!(review && routeWizard.readiness?.blockers?.length !== 0);
 }
 
 function resetWizardFolderTree() {
     if (folderExplorer) clearTimeout(folderExplorer.timer);
     folderExplorer = undefined;
     byId('wizard-folder-tree').hidden = true;
-    byId('wizard-browse-folder').setAttribute('aria-expanded', 'false');
+    for (const id of ['wizard-browse-folder','wizard-browse-source','wizard-browse-destination']) {
+        byId(id).setAttribute('aria-expanded', 'false');
+    }
     byId('wizard-folder-id').value = '';
     byId('wizard-find-folder').disabled = false;
     byId('wizard-folder-list').replaceChildren();
@@ -180,7 +198,12 @@ function resetWizardFolderTree() {
 }
 
 function folderExplorerOpen(tree) {
-    return folderExplorer === tree && wizardStep === 2 && byId('target-wizard').open;
+    return folderExplorer === tree && wizardStep === tree.step && byId('target-wizard').open;
+}
+
+function readWizardFolderObjects(tree, parameters) {
+    if (tree.field === 'wizard-route-source') return read('route-source-tree', parameters);
+    return api('target-folders', {key:tree.connection.key, ticket:tree.connection.treeTicket, ...parameters});
 }
 
 function folderBranch(tree, id) {
@@ -238,8 +261,7 @@ function loadFolderPage(tree, parent, background = false) {
     }
     return queueFolderRead(tree, async () => {
         try {
-            const page = await api('target-folders', {key:tree.connection.key, ticket:tree.connection.treeTicket,
-                parent, after:branch.next});
+            const page = await readWizardFolderObjects(tree, {parent, after:branch.next});
             if (!folderExplorerOpen(tree) || tree.branches.get(parent) !== branch) return;
             branch.nodes.push(...page.nodes.filter(node => node.selectable));
             branch.next = page.next;
@@ -283,7 +305,7 @@ function renderFolderExplorer(tree) {
             const title = element('span', node.name);
             if (tree.match === node.id) title.classList.add('match');
             const line = element('div', null, 'receiver-folder-row');
-            const selected = Number(byId('target-script').value) === node.id;
+            const selected = Number(byId(tree.field).value) === node.id;
             line.classList.toggle('selected', selected);
             row.append(line);
             const branchPath = [...path, node.name];
@@ -309,9 +331,10 @@ function renderFolderExplorer(tree) {
                 line.append(element('span'));
             }
             const choose = treeButton('', () => {
-                byId('target-script').value = node.id;
+                byId(tree.field).value = node.id;
                 tree.selectedPath = {id:node.id, label:branchPath.join(' / ')};
-                byId('wizard-folder-hint').textContent = 'Selected receiver folder: ' + branchPath.join(' / ') + '.';
+                byId(tree.hint).textContent = tree.field === 'target-script'
+                    ? 'Selected receiver folder: ' + tree.selectedPath.label + '.' : tree.selectedPath.label;
                 renderFolderExplorer(tree);
             });
             choose.id = 'receiver-select-' + node.id;
@@ -366,7 +389,7 @@ function revealFolderObject(tree, object) {
         const path = [];
         let ancestor = object;
         while (ancestor && path.length < 64 && folderExplorerOpen(tree)) {
-            const part = await api('target-folders', {key:tree.connection.key, ticket:tree.connection.treeTicket, object:ancestor});
+            const part = await readWizardFolderObjects(tree, {object:ancestor});
             if (!part.path?.length) throw Error('Object not found on the selected server.');
             path.unshift(...part.path);
             ancestor = part.ancestor;
@@ -394,7 +417,7 @@ function openWizardFolderCreation(tree) {
     panel.hidden = !panel.hidden;
     byId('wizard-new-folder').setAttribute('aria-expanded', String(!panel.hidden));
     if (panel.hidden) return;
-    const selected = Number(byId('target-script').value);
+    const selected = Number(byId(tree.field).value);
     const parent = byId('wizard-new-folder-parent');
     parent.replaceChildren(new Option('Top level', '0'));
     if (Number.isInteger(selected) && selected >= 10000 && selected <= 99999) {
@@ -439,10 +462,11 @@ async function createWizardFolder(tree) {
         scheduleFolderPrefetch(tree);
         return;
     }
-    byId('target-script').value = folder.id;
+    byId(tree.field).value = folder.id;
     tree.created.set(folder.id, {...folder, type:0, children:false, selectable:true});
     tree.selectedPath = undefined;
-    byId('wizard-folder-hint').textContent = 'Created and selected receiver folder: ' + folder.name + '.';
+    byId(tree.hint).textContent = tree.field === 'target-script'
+        ? 'Created and selected receiver folder: ' + folder.name + '.' : folder.name;
     byId('wizard-create-folder').hidden = true;
     byId('wizard-new-folder').setAttribute('aria-expanded', 'false');
     await revealFolderObject(tree, folder.id);
@@ -455,6 +479,112 @@ function validateTargetName(name) {
     if (editableTarget && editableTarget !== name && JSON.parse(byId('roots').value).some(pair => pair.TargetFolder === editableTarget)) {
         throw Error('Rename a target after removing its root assignments. The target name is part of mirror identity.');
     }
+}
+
+function renderRouteWizardVariables() {
+    const query = byId('wizard-route-variable-search').value.toLowerCase().trim().replace(/^#/, '');
+    const rows = routeWizard.variables.filter(variable =>
+        !query || String(variable.id).includes(query) || variable.name.toLowerCase().includes(query));
+    const last = Math.max(0, Math.ceil(rows.length / 50) - 1);
+    routeWizard.page = Math.min(routeWizard.page, last);
+    const list = byId('wizard-route-variables');
+    list.replaceChildren(...rows.slice(routeWizard.page * 50, routeWizard.page * 50 + 50).map(variable => {
+        const label = element('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = routeWizard.selected.has(variable.id);
+        input.onchange = () => {
+            if (input.checked) routeWizard.selected.add(variable.id);
+            else routeWizard.selected.delete(variable.id);
+            byId('wizard-route-variable-count').textContent = routeWizard.selected.size + ' selected · ' + rows.length + ' matching';
+        };
+        label.append(input, variable.name + ' #' + variable.id);
+        return label;
+    }));
+    byId('wizard-route-variable-count').textContent = routeWizard.selected.size + ' selected · ' + rows.length + ' matching';
+    byId('wizard-route-previous').disabled = routeWizard.page === 0;
+    byId('wizard-route-next').disabled = routeWizard.page === last;
+}
+
+function routeWizardPayload() {
+    return {name:byId('target-name').value.trim(), key:wizardServer.key, ticket:wizardServer.treeTicket,
+        revision:routeWizard.revision, folder:Number(byId('target-script').value), source:Number(byId('wizard-route-source').value),
+        destination:Number(byId('wizard-route-destination').value),
+        secrets:byId('target-reverse').checked ? Number(byId('target-secrets').value) : 0, variables:[...routeWizard.selected]};
+}
+
+async function checkRouteWizard() {
+    const current = routeWizard;
+    const button = byId('wizard-route-recheck');
+    current.readiness = null;
+    button.disabled = true;
+    updateWizardSubmit();
+    byId('wizard-route-blockers').replaceChildren();
+    byId('wizard-route-readiness').textContent = 'Checking the sender and destination…';
+    try {
+        if (draftChanges().length) throw Error('This page has a separate unsaved draft. Save or discard it before applying a new route.');
+        const result = await api('review-new-route', routeWizardPayload());
+        if (routeWizard !== current || wizardStep !== 5 || !byId('target-wizard').open) return;
+        current.readiness = result;
+        byId('wizard-route-blockers').replaceChildren(...result.blockers.map(message => element('li', message)));
+        byId('wizard-route-readiness').textContent = result.blockers.length ? 'Save is blocked.' :
+            result.capture ? 'Delivery is empty. Applying will pause this sender and leave it paused.' :
+                'Delivery is empty and capture is paused. Ready to apply.';
+    } catch (error) {
+        if (routeWizard === current && wizardStep === 5) {
+            current.readiness = {blockers:[error.message]};
+            byId('wizard-route-readiness').textContent = 'Save is blocked.';
+            byId('wizard-route-blockers').replaceChildren(element('li', error.message));
+        }
+    } finally {
+        if (routeWizard === current) {
+            button.disabled = false;
+            updateWizardSubmit();
+        }
+    }
+}
+
+async function advanceRouteWizard() {
+    if (wizardStep === 3) {
+        const source = Number(byId('wizard-route-source').value);
+        const destination = Number(byId('wizard-route-destination').value);
+        if (![source,destination].every(id => Number.isInteger(id) && id >= 10000 && id <= 99999)) {
+            throw Error('Choose a local source folder and a remote destination folder.');
+        }
+        if (routeWizard.source !== source) {
+            const result = await read('root-selection', {root:source});
+            routeWizard.source = source;
+            routeWizard.variables = result.variables;
+            routeWizard.selected.clear();
+            routeWizard.page = 0;
+            byId('wizard-route-variable-search').value = '';
+        }
+        renderRouteWizardVariables();
+        showWizardStep(4);
+        return;
+    }
+    if (wizardStep === 4) {
+        if (!routeWizard.selected.size || routeWizard.selected.size > 999) throw Error('Select between 1 and 999 variables.');
+        const draft = routeWizardPayload();
+        metricRows(byId('wizard-route-summary'), [
+            ['Route', draft.name], ['Server', wizardServer.server + ' · ' + wizardServer.type],
+            ['Source folder', byId('wizard-route-source-hint').textContent || '#' + draft.source],
+            ['Destination folder', byId('wizard-route-destination-hint').textContent || '#' + draft.destination],
+            ['Receiver folder', wizardServer.folderName + ' · #' + draft.folder], ['Variables', draft.variables.length]
+        ]);
+        showWizardStep(5);
+        await checkRouteWizard();
+        return;
+    }
+    if (routeWizard.readiness?.blockers?.length !== 0) return;
+    const result = await api('apply-new-route', {...routeWizardPayload(), pause:routeWizard.readiness.capture});
+    byId('target-wizard').close();
+    config = undefined;
+    treeCache.clear();
+    await loadConfiguration();
+    await resetTargetOptions(result.name);
+    await refresh();
+    byId('feedback').textContent = 'Route ' + result.name + ' saved with receiver #' + result.receiver + '. Capture is paused.';
 }
 
 async function advanceTargetWizard() {
@@ -487,6 +617,7 @@ async function advanceTargetWizard() {
     let secrets = reverse ? Number(byId('target-secrets').value) : 0;
     if (!Number.isInteger(script) || script < 10000 || script > 99999) throw Error('Enter a valid receiver folder ID.');
     if (secrets && (!Number.isInteger(secrets) || secrets < 10000 || secrets > 99999)) throw Error('Enter a valid remote Secrets ID.');
+    if (routeWizard && wizardStep >= 3) return advanceRouteWizard();
     if (wizardStep === 2) {
         if (script !== wizardServer.folder || reverse) {
             await folderReadQueue;
@@ -505,6 +636,10 @@ async function advanceTargetWizard() {
                 secrets = result.secrets;
                 byId('target-secrets').value = secrets;
             }
+        }
+        if (routeWizard) {
+            showWizardStep(3);
+            return;
         }
         metricRows(byId('wizard-summary'), [
             ['Target name', name], ['Symcon server', wizardServer.server],
@@ -752,6 +887,7 @@ async function manageRoute(folder) {
 
 for (const button of document.querySelectorAll('[data-setup]')) button.onclick = () => run(() => openSetupView(button.dataset.setup));
 byId('new-target').onclick = () => run(() => openTargetWizard());
+byId('add-route').onclick = () => run(() => openTargetWizard(false, true));
 byId('edit-target').onclick = () => run(() => {
     byId('target-actions').open = false;
     return openTargetWizard(true);
@@ -761,22 +897,38 @@ byId('target-wizard').onclose = resetWizardFolderTree;
 byId('target-wizard').oncancel = event => { if (wizardPending) event.preventDefault(); };
 byId('wizard-back').onclick = () => { if (!wizardPending) showWizardStep(wizardStep - 1); };
 byId('target-reverse').onchange = () => { byId('wizard-reverse').hidden = !byId('target-reverse').checked; };
-byId('wizard-browse-folder').onclick = () => {
+function openWizardFolderPicker(field, hint, button, host) {
     if (wizardPending) return;
-    if (folderExplorer) {
+    if (folderExplorer?.field === field) {
         resetWizardFolderTree();
         return;
     }
-    const tree = {connection:wizardServer, branches:new Map(), created:new Map(), visible:[], revealed:[], match:0, pending:0};
+    resetWizardFolderTree();
+    const tree = {connection:wizardServer, field, hint, step:wizardStep, branches:new Map(), created:new Map(),
+        visible:[], revealed:[], match:0, pending:0};
     folderExplorer = tree;
+    byId(host).append(byId('wizard-folder-tree'));
     byId('wizard-folder-tree').hidden = false;
-    byId('wizard-browse-folder').setAttribute('aria-expanded', 'true');
+    byId('wizard-new-folder').hidden = field === 'wizard-route-source';
+    byId('wizard-folder-list').setAttribute('aria-label', field === 'wizard-route-source' ? 'Local object tree' : 'Remote object tree');
+    byId(button).setAttribute('aria-expanded', 'true');
     loadFolderPage(tree, 0);
-};
+}
+byId('wizard-browse-folder').onclick = () =>
+    openWizardFolderPicker('target-script','wizard-folder-hint','wizard-browse-folder','wizard-receiver-tree-host');
+for (const side of ['source','destination']) {
+    byId('wizard-browse-' + side).onclick = () =>
+        openWizardFolderPicker('wizard-route-' + side,'wizard-route-' + side + '-hint','wizard-browse-' + side,'wizard-mapping-tree-host');
+    byId('wizard-route-' + side).oninput = () => { byId('wizard-route-' + side + '-hint').textContent = ''; };
+}
+byId('wizard-route-variable-search').oninput = () => {routeWizard.page = 0;renderRouteWizardVariables();};
+byId('wizard-route-previous').onclick = () => {routeWizard.page--;renderRouteWizardVariables();};
+byId('wizard-route-next').onclick = () => {routeWizard.page++;renderRouteWizardVariables();};
+byId('wizard-route-recheck').onclick = () => { if (!wizardPending) checkRouteWizard(); };
 byId('wizard-find-folder').onclick = () => {
     const query = byId('wizard-folder-id').value.trim().replace(/^#\s*/, '');
     if (!/^\d{1,5}$/.test(query) || Number(query) < 10000) {
-        byId('wizard-folder-status').textContent = 'Enter a receiver folder ID.';
+        byId('wizard-folder-status').textContent = 'Enter a folder ID.';
         return;
     }
     if (folderExplorer) revealFolderObject(folderExplorer, Number(query));
@@ -801,14 +953,18 @@ byId('wizard-form').onsubmit = async event => {
     if (wizardPending) return;
     wizardPending = true;
     byId('stage-target').disabled = true;
-    byId('wizard-feedback').textContent = wizardStep < 3 ? 'Verifying setup…' : '';
+    byId('wizard-feedback').textContent = wizardStep < 3 ? 'Verifying setup…' : wizardStep === 5 ? 'Preparing and saving the route…' : '';
     try {
         await advanceTargetWizard();
     } catch (error) {
         byId('wizard-feedback').textContent = error.message;
+        if (routeWizard && wizardStep === 5) {
+            routeWizard.readiness = {blockers:[error.message]};
+            byId('wizard-route-readiness').textContent = 'Save is blocked. Check again before retrying.';
+        }
     } finally {
         wizardPending = false;
-        byId('stage-target').disabled = false;
+        updateWizardSubmit();
         if (folderExplorer) scheduleFolderPrefetch(folderExplorer);
     }
 };
