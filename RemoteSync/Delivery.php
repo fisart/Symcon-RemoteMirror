@@ -136,9 +136,16 @@ trait RemoteSyncDelivery
         foreach(array_keys($this->config['Index']) as $id)$this->AddToBuffer($id);
     }
     private function retryState(): array {return json_decode($this->ReadAttributeString('_DeliveryRetry'),true)?:[];}
-    private function updateRetry(string $key,bool $failed): void {
+    private function updateRetry(string $key,bool $failed,?string $reason=null): void {
         $lock='RS_Retry_'.$this->InstanceID;if(!IPS_SemaphoreEnter($lock,10000))throw new RuntimeException('Retry state unavailable.');
-        try{$s=$this->retryState();if($failed){$n=min(6,($s[$key]['attempts']??0)+1);$s[$key]=['attempts'=>$n,'after'=>time()+min(60,5*2**($n-1))];}else unset($s[$key]);$this->WriteAttributeString('_DeliveryRetry',json_encode($s,JSON_THROW_ON_ERROR));}
+        try {
+            $state = $this->retryState();
+            if ($failed) {
+                $attempts = min(6, ($state[$key]['attempts'] ?? 0) + 1);
+                $state[$key] = ['attempts'=>$attempts, 'after'=>time()+min(60,5*2**($attempts-1)), 'reason'=>$reason];
+            } else unset($state[$key]);
+            $this->WriteAttributeString('_DeliveryRetry', json_encode($state, JSON_THROW_ON_ERROR));
+        }
         finally{IPS_SemaphoreLeave($lock);}
     }
     public function RetryFailedBatches(): void {$this->DispatchPendingBatches();}
@@ -191,7 +198,7 @@ trait RemoteSyncDelivery
             $script = 'RS_FlushBuffer(' . $this->InstanceID . ', ' . var_export($lane['folder'], true) . ', ' . (int)$lane['lane'] . ');';
             if (!IPS_RunScriptText($script)) {
                 $key = $this->laneKey($lane['folder'], $lane['lane']);
-                $this->updateRetry($key, true);
+                $this->updateRetry($key, true, 'worker_unavailable');
                 $queue = 'RS_Queue_' . $this->InstanceID . '_' . $key;
                 if (IPS_SemaphoreEnter($queue, 1000)) {
                     try {
@@ -316,7 +323,7 @@ trait RemoteSyncDelivery
             $this->CountTraffic(['FailedBatches' => 1, 'DroppedUpdates' => count($normal)]);
             $this->recordPerformance($FolderName, 0, 0, $start, $start, true);
             $this->Log($e->getMessage(), KL_ERROR);
-            $this->updateRetry($key, true);
+            $this->updateRetry($key, true, $this->receiverFailureCode($e));
         } finally {
             IPS_SemaphoreLeave($worker);
             $this->DispatchPendingBatches();

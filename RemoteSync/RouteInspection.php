@@ -42,6 +42,8 @@ trait RemoteSyncRouteInspection
         ];
         $encoded = json_encode($peer, JSON_THROW_ON_ERROR);
         if ($this->GetBuffer($key) !== $encoded) $this->SetBuffer($key, $encoded);
+        $issue = 'RS_SetupIssue_' . hash('sha256', $target['Name']);
+        if ($this->GetBuffer($issue) !== '') $this->SetBuffer($issue, '');
     }
 
     private function inspectionPeer(array $target): ?array
@@ -181,7 +183,9 @@ trait RemoteSyncRouteInspection
         $retry = $this->retryState();
         if ($retry) {
             foreach ($this->lanes() as $key => $lane) {
-                if (isset($retry[$key])) $retrying[$lane['folder']] = true;
+                if (isset($retry[$key])) {
+                    $retrying[$lane['folder']] = $retry[$key]['reason'] ?? ($retrying[$lane['folder']] ?? 'unavailable');
+                }
             }
         }
         foreach (json_decode($this->ReadPropertyString('Roots'), true, 32, JSON_THROW_ON_ERROR) as $root) {
@@ -199,6 +203,7 @@ trait RemoteSyncRouteInspection
             $identity = $peer ? $this->inspectionKey($peer) : null;
             $check = json_decode($this->GetBuffer('RS_Health_' . $key), true);
             $delivery = json_decode($this->GetBuffer('RS_Ack_' . $key), true);
+            $setupIssue = json_decode($this->GetBuffer('RS_SetupIssue_' . $key), true);
             $host = $peer ? parse_url($peer['endpoint'], PHP_URL_HOST) : null;
             $routes[] = [
                 'folder' => $target['Name'],
@@ -207,6 +212,9 @@ trait RemoteSyncRouteInspection
                 'roots' => $roots[$target['Name']] ?? 0,
                 'activeSelections' => $active[$target['Name']] ?? 0,
                 'deliveryRetrying' => isset($retrying[$target['Name']]),
+                'deliveryRetryReason' => $retrying[$target['Name']] ?? null,
+                'receiverSetupIssue' => isset($setupIssue['route']) && $setupIssue['route'] === $this->inspectionRoute($target)
+                    ? ($setupIssue['reason'] ?? null) : null,
                 'type' => $host ? (str_ends_with(strtolower($host), '.ipmagic.de') ? 'IPMagic' : 'Own domain') : null,
                 'lastDelivery' => $identity && ($delivery['identity'] ?? null) === $identity ? ($delivery['at'] ?? null) : null,
                 'lastSynchronized' => $identity && ($delivery['identity'] ?? null) === $identity ? ($delivery['synchronized'] ?? null) : null,
@@ -271,6 +279,31 @@ trait RemoteSyncRouteInspection
         return true;
     }
 
+    private function receiverFailureCode(Throwable $failure): string
+    {
+        $message = $failure->getMessage();
+        return match (true) {
+            preg_match('/cURL [56]\)/', $message) === 1 => 'dns_error',
+            str_contains($message, 'cURL 7)') => 'connect_error',
+            str_contains($message, 'cURL 28)') => 'timeout',
+            preg_match('/cURL (?:35|51|58|60|77|83|90|91)\)/', $message) === 1 => 'tls_error',
+            preg_match('/HTTP (?:401|403)\./', $message) === 1 => 'authentication_error',
+            str_contains($message, 'HTTP 404.') => 'api_not_found',
+            str_contains($message, 'HTTP 429.') => 'server_busy',
+            preg_match('/HTTP 5\d\d\./', $message) === 1 => 'server_error',
+            in_array($failure->getCode(), [-32601, -44001], true) ||
+                str_contains($message, 'does not contain RemoteSync Receiver') => 'unsupported',
+            str_contains($message, 'Receiver identity mismatch') ||
+                str_contains($message, 'companion ident belongs') => 'identity_mismatch',
+            str_contains($message, 'Secrets') || str_contains($message, 'Connection secret') => 'connection_settings',
+            str_contains($message, 'invalid JSON') || str_contains($message, 'Invalid JSON-RPC') ||
+                str_contains($message, 'Invalid receiver inspection response') ||
+                str_contains($message, 'Invalid delivery acknowledgement') => 'unexpected_response',
+            preg_match('/HTTP 4\d\d\./', $message) === 1 || str_contains($message, 'Remote API rejected') => 'api_rejected',
+            default => 'unavailable'
+        };
+    }
+
     private function restartIdleIntervals(): void
     {
         foreach ($this->GetBufferList() as $key) {
@@ -307,7 +340,7 @@ trait RemoteSyncRouteInspection
                 }
                 $record['idleSince'] ??= $now;
                 $ack = json_decode($this->GetBuffer('RS_Ack_' . $suffix), true);
-                $lastAck = ($ack['identity'] ?? '') === $identity ? $ack['at'] : 0;
+                $lastAck = ($ack['identity'] ?? '') === $identity ? ($ack['at'] ?? 0) : 0;
                 if ($probed || $now - max($record['idleSince'], $lastAck) < $interval || ($record['next'] ?? 0) > $now) {
                     $this->SetBuffer($key, json_encode($record, JSON_THROW_ON_ERROR));
                     continue;
@@ -321,13 +354,7 @@ trait RemoteSyncRouteInspection
                     $status = 'reachable';
                 } catch (Throwable $failure) {
                     if ($failure->getCode() === 409) continue;
-                    $status = match (true) {
-                        $failure->getCode() === -32601 => 'unsupported',
-                        str_contains($failure->getMessage(), 'cURL 28)') => 'timeout',
-                        str_contains($failure->getMessage(), 'cURL 60)') => 'tls_error',
-                        str_contains($failure->getMessage(), 'HTTP 401.') || str_contains($failure->getMessage(), 'HTTP 403.') => 'authentication_error',
-                        default => 'unavailable'
-                    };
+                    $status = $this->receiverFailureCode($failure);
                 }
                 if ($this->inspectionPeer($target) !== $peer || !$this->ReadPropertyBoolean('SyncEnabled')) continue;
                 $record['failures'] = $status === 'reachable' ? 0 : min(5, ($record['failures'] ?? 0) + 1);
