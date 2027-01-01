@@ -18,9 +18,11 @@ const {chromium} = require(process.argv[2] || 'playwright');
             let newRouteBlocked = true;
             let newRouteApplies = 0;
             let receiverCheck = null;
-            let lastDelivery = 1798588800;
+            let lastDelivery = null;
             let lastSynchronized = null;
             let deliveryRetrying = false;
+            let deliveryRetryReason = null;
+            let activeSelections = 1;
             const gets = [];
             const folderReads = [];
             let finishMesh;
@@ -99,9 +101,9 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 if (action) gets.push(action);
                 const health = {capture:config.Properties.SyncEnabled,idleCheckInterval:60,
                     connections:[{folder:'Fixture',receiver:45678,type:'Own domain',endpoint:'https://example.test/api/',
-                        roots:1,activeSelections:1,lastDelivery,lastReceiverCheck:receiverCheck,lastSynchronized,deliveryRetrying}]};
+                        roots:1,activeSelections,lastDelivery,lastReceiverCheck:receiverCheck,lastSynchronized,deliveryRetrying,deliveryRetryReason}]};
                 if (action === 'connection-health') return route.fulfill({json:health});
-                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.25.0',...health,
+                if (action === 'summary') return route.fulfill({json:{ok:true,version:'1.25.1',...health,
                     csrf:'fixture',portal:'/hook/alarm_portal_10',
                     sender:{name:'Test sender',instance:'Fixture',id:321}}});
                 if (action === 'configuration') return route.fulfill({json:{config,revision:String(revision)}});
@@ -157,7 +159,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
                 return route.fulfill({contentType:'text/html',body:html.replace('__TREE_SCRIPT__',()=>script).replace('__DASHBOARD_STYLE__',()=>css)});
             });
             await page.goto('https://remote.test/hook/remote_sync_321');
-            await page.getByText('Version 1.25.0 · Capture enabled').waitFor();checks++;
+            await page.getByText('Version 1.25.1 · Capture enabled').waitFor();checks++;
             assert.deepEqual(gets,['summary']);checks++;
             assert.equal(await page.getByRole('link',{name:'Main Portal'}).getAttribute('href'),'/hook/alarm_portal_10');checks++;
             assert.ok((await page.locator('.inventory thead').innerText()).includes('Last acknowledged delivery'));checks++;
@@ -300,7 +302,7 @@ const {chromium} = require(process.argv[2] || 'playwright');
             assert.equal(await page.locator('#events li').count(),1);checks++;
             await page.getByRole('button',{name:'Administration',exact:true}).click();
             await page.getByRole('button',{name:'Pause capture'}).click();
-            await page.getByText('Version 1.25.0 · Capture paused').waitFor();checks++;
+            await page.getByText('Version 1.25.1 · Capture paused').waitFor();checks++;
             await page.getByRole('button',{name:'Connections',exact:true}).click();
             await page.getByRole('button',{name:'Review changes'}).click();
             await page.getByRole('button',{name:'Apply changes'}).click();
@@ -391,22 +393,49 @@ const {chromium} = require(process.argv[2] || 'playwright');
             const beforePoll = gets.length;
             receiverCheck = {at:Math.floor(Date.now()/1000),status:'reachable'};
             await page.clock.fastForward(10000);
-            await routeDetail.getByText('Reachable · receiver check',{exact:true}).waitFor();checks++;
+            await routeDetail.getByText('Receiver reachable · No delivery acknowledged yet',{exact:true}).waitFor();checks++;
             await routeDetail.getByText('No variable details recorded',{exact:true}).waitFor();checks++;
             assert.deepEqual(gets.slice(beforePoll), ['connection-health']);checks++;
+            activeSelections = 0;
+            await page.clock.fastForward(10000);
+            const noVariablesLabel = 'Receiver reachable · No variables selected';
+            await page.locator('#route-map').getByText('Own domain · ' + noVariablesLabel,{exact:true}).waitFor();checks++;
+            await page.getByRole('button',{name:'Matrix',exact:true}).click();
+            await page.locator('#route-matrix').getByRole('button',{name:'Fixture · ' + noVariablesLabel,exact:true}).waitFor();checks++;
+            await page.getByRole('button',{name:'Map',exact:true}).click();
+            activeSelections = 1;
             lastDelivery = receiverCheck.at + 10;
+            receiverCheck = {at:lastDelivery+1,status:'reachable'};
             lastSynchronized = {at:lastDelivery,count:1,sample:[{id:20001,name:'Hall sensor'}]};
             await page.clock.fastForward(10000);
             await routeDetail.getByText('Reachable · delivery acknowledged',{exact:true}).waitFor();checks++;
             await routeDetail.getByText('1 variable acknowledged in last batch',{exact:true}).waitFor();checks++;
             await routeDetail.getByText(/Hall sensor #20001/).waitFor();checks++;
             deliveryRetrying = true;
+            deliveryRetryReason = 'authentication_error';
             await page.clock.fastForward(10000);
-            await routeDetail.locator('.badge').filter({hasText:'Delivery retrying'}).waitFor();checks++;
+            await routeDetail.getByText('Delivery retrying · Server rejected the connection credentials',{exact:true}).waitFor();checks++;
+            await routeDetail.getByText('Check the saved credentials and API permissions in Password Manager.',{exact:true}).waitFor();checks++;
             deliveryRetrying = false;
-            receiverCheck = {at:lastDelivery + 1,status:'timeout'};
-            await page.clock.fastForward(10000);
-            await routeDetail.locator('.badge').filter({hasText:'Receiver check timed out'}).waitFor();checks++;
+            for (const [status, label] of [
+                ['timeout','Receiver check timed out'],
+                ['dns_error','Server address could not be resolved'],
+                ['connect_error','Could not connect to the server'],
+                ['tls_error','HTTPS certificate verification failed'],
+                ['unsupported','Receiver API does not support this request'],
+                ['api_not_found','Symcon API was not found'],
+                ['server_busy','Server is limiting requests'],
+                ['server_error','Server returned an error'],
+                ['identity_mismatch','The reply did not match the expected receiver'],
+                ['unexpected_response','Server did not send a valid RemoteSync reply'],
+                ['connection_settings','Saved connection settings could not be read'],
+                ['api_rejected','Receiver rejected the request'],
+                ['new_unknown_error','Receiver request did not complete']
+            ]) {
+                receiverCheck = {at:lastDelivery+1,status};
+                await page.clock.fastForward(10000);
+                await routeDetail.getByText(label,{exact:true}).waitFor();checks++;
+            }
             assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);checks++;
             assert.deepEqual(errors,[]);checks++;
             await page.close();

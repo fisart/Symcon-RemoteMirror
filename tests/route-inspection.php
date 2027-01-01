@@ -82,8 +82,10 @@ $rejected = invoke($sender, 'connectionSummary')[0];
 check($rejected['lastDeliveryRejected'] === 1 && $rejected['lastSynchronized'] === $receipt,
     'An unacknowledged batch reports the failure without claiming a new synchronized variable.');
 $laneKey = invoke($sender, 'laneKey', 'Berlin', 1);
-invoke($sender, 'updateRetry', $laneKey, true);
-check(invoke($sender, 'connectionSummary')[0]['deliveryRetrying'], 'Connection status exposes an active delivery retry.');
+invoke($sender, 'updateRetry', $laneKey, true, 'authentication_error');
+$retry = invoke($sender, 'connectionSummary')[0];
+check($retry['deliveryRetrying'] && $retry['deliveryRetryReason'] === 'authentication_error',
+    'Connection status exposes an active delivery retry and its safe reason.');
 invoke($sender, 'updateRetry', $laneKey, false);
 $before = count($GLOBALS['requests']);
 $sender->CheckIdleReceivers();
@@ -111,4 +113,34 @@ $sender->CheckIdleReceivers();
 $unmapped = invoke($sender, 'connectionSummary')[0];
 check($unmapped['roots'] === 0 && $unmapped['lastReceiverCheck']['status'] === 'reachable' && $unmapped['lastSynchronized'] === null &&
     count($GLOBALS['requests']) === $before + 1, 'An unmapped verified receiver gets an idle check without implying synchronization.');
+foreach ([
+    ['Remote transport failed (cURL 6).',0,'dns_error'],
+    ['Remote transport failed (cURL 7).',0,'connect_error'],
+    ['Remote transport failed (cURL 28).',0,'timeout'],
+    ['Remote transport failed (cURL 60).',0,'tls_error'],
+    ['Remote endpoint returned HTTP 403.',0,'authentication_error'],
+    ['Remote endpoint returned HTTP 404.',0,'api_not_found'],
+    ['Remote endpoint returned HTTP 429.',0,'server_busy'],
+    ['Remote endpoint returned HTTP 502.',0,'server_error'],
+    ['Remote API rejected RSR_InspectRoute (code -44001).',-44001,'unsupported'],
+    ['Remote API rejected RSR_InspectRoute (code -32603).',-32603,'api_rejected'],
+    ['Target Secrets instance is unavailable.',0,'connection_settings'],
+    ['Receiver identity mismatch.',0,'identity_mismatch'],
+    ['Invalid JSON-RPC response envelope.',0,'unexpected_response'],
+    ['Unclassified error.',0,'unavailable']
+] as [$message,$code,$expected]) {
+    check(invoke($sender, 'receiverFailureCode', new RuntimeException($message, $code)) === $expected,
+        'Connection failure uses a stable human-readable category: ' . $expected);
+}
+$sender = fresh();
+connectPeer();
+$GLOBALS['secretFail'] = true;
+$sender->ProvisionTargets();
+$setup = invoke($sender, 'connectionSummary')[0];
+check($setup['receiver'] === null && $setup['receiverSetupIssue'] === 'connection_settings',
+    'A receiver not yet verified reports why setup failed.');
+$GLOBALS['secretFail'] = false;
+$sender->ProvisionTargets();
+$setup = invoke($sender, 'connectionSummary')[0];
+check($setup['receiver'] > 0 && $setup['receiverSetupIssue'] === null, 'A verified receiver clears its setup failure.');
 echo 'PASS route inspection: ' . $GLOBALS['testCount'] . " assertions\n";

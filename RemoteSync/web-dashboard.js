@@ -60,40 +60,72 @@ function metricRows(target, rows) {
     }));
 }
 
-const receiverCheckLabels = {
-    reachable:'Reachable',
-    timeout:'Receiver check timed out',
-    tls_error:'TLS certificate check failed',
-    authentication_error:'Receiver authentication failed',
-    unsupported:'Receiver check unsupported',
-    unavailable:'Receiver unavailable'
+const receiverStatusMessages = {
+    reachable:{label:'Reachable'},
+    dns_error:{label:'Server address could not be resolved', detail:'Check the hostname in Password Manager and DNS on the sender.'},
+    connect_error:{label:'Could not connect to the server', detail:'Check that Symcon is running and its HTTPS port is reachable from the sender.'},
+    timeout:{label:'Receiver check timed out', detail:'The server did not answer in time. Check the network path and server load.'},
+    tls_error:{label:'HTTPS certificate verification failed', detail:'Check that the certificate matches the hostname and that the sender trusts its certificate chain.'},
+    authentication_error:{label:'Server rejected the connection credentials', detail:'Check the saved credentials and API permissions in Password Manager.'},
+    api_not_found:{label:'Symcon API was not found', detail:'Check that the saved HTTPS address points to this installation’s Symcon API.'},
+    server_busy:{label:'Server is limiting requests', detail:'The sender will try again. Check the destination if it keeps limiting requests.'},
+    server_error:{label:'Server returned an error', detail:'Check the destination’s Symcon and HTTPS proxy logs.'},
+    unsupported:{label:'Receiver API does not support this request', detail:'Verify the RemoteSync version and the connection account’s API permissions on the destination.'},
+    api_rejected:{label:'Receiver rejected the request', detail:'Check Diagnostics and the destination’s receiver log for the rejection reason.'},
+    unexpected_response:{label:'Server did not send a valid RemoteSync reply', detail:'Verify that the address points to the Symcon API and check the receiver logs.'},
+    identity_mismatch:{label:'The reply did not match the expected receiver', detail:'Verify the saved server and receiver folder before retrying.'},
+    connection_settings:{label:'Saved connection settings could not be read', detail:'Check that the Password Manager entry exists and contains the address and credentials.'},
+    worker_unavailable:{label:'The sender could not start a delivery worker', detail:'Check the sender’s Symcon log for the scheduling failure.'},
+    unavailable:{label:'Receiver request did not complete', detail:'Check Diagnostics for the request failure and verify the saved connection.'}
 };
 
 function routeHealth(route) {
     const check = route.lastReceiverCheck;
     if (!status.capture) return {label:'Sender paused', tone:''};
-    if (route.deliveryRetrying) return {label:'Delivery retrying', tone:'bad'};
+    if (route.deliveryRetrying) {
+        const issue = receiverStatusMessages[route.deliveryRetryReason] ?? receiverStatusMessages.unavailable;
+        const cause = route.deliveryRetryReason === 'timeout' ? 'Server did not answer in time' : issue.label;
+        return {label:'Delivery retrying · ' + cause, detail:issue.detail, tone:'bad'};
+    }
+    if (route.receiverSetupIssue) {
+        const issue = receiverStatusMessages[route.receiverSetupIssue] ?? receiverStatusMessages.unavailable;
+        return {label:'Receiver setup failed · ' + issue.label, detail:issue.detail, tone:'bad'};
+    }
     const freshness = 2 * (status.idleCheckInterval || 60);
     const now = Date.now() / 1000;
-    if (route.lastDelivery && (!check || route.lastDelivery > check.at) && now - route.lastDelivery <= freshness) {
-        return {label:'Reachable · delivery acknowledged', tone:'good'};
+    const noVariables = route.activeSelections === 0;
+    const noVariablesLabel = 'Receiver reachable · No variables selected';
+    if (route.lastDelivery && (!check || check.status === 'reachable' || route.lastDelivery > check.at) && now - route.lastDelivery <= freshness) {
+        return {label:noVariables ? noVariablesLabel : 'Reachable · delivery acknowledged', tone:'good'};
     }
     if (!status.idleCheckInterval) return {label:'Idle checks disabled', tone:''};
-    if (!route.receiver) return {label:'Receiver not verified', tone:'warn'};
+    if (!route.receiver) {
+        return {label:'Receiver not verified yet', detail:'Check the server and receiver folder in route setup.', tone:'warn'};
+    }
     if (!check) return {label:'Checking connection', tone:''};
-    if (check.status !== 'reachable') return {label:receiverCheckLabels[check.status] ?? 'Receiver check failed', tone:'bad'};
-    return now - check.at <= freshness ? {label:'Reachable · receiver check', tone:'good'} : {label:'Health evidence is stale', tone:'warn'};
+    if (check.status !== 'reachable') {
+        return {...(receiverStatusMessages[check.status] ?? receiverStatusMessages.unavailable), tone:'bad'};
+    }
+    if (now - check.at > freshness) {
+        return {label:'Receiver status is out of date', detail:'The sender has no recent receiver check or delivery acknowledgement.', tone:'warn'};
+    }
+    if (noVariables) return {label:noVariablesLabel, tone:'good'};
+    return {label:route.lastDelivery ? 'Receiver reachable · No recent delivery acknowledgement' :
+        'Receiver reachable · No delivery acknowledged yet', tone:'good'};
 }
 
 function checkLabel(route) {
     const check = route.lastReceiverCheck;
-    return check ? formatTime(check.at) + ' · ' + (receiverCheckLabels[check.status] ?? 'Receiver check failed') : 'No check recorded';
+    return check ? formatTime(check.at) + ' · ' + (receiverStatusMessages[check.status] ?? receiverStatusMessages.unavailable).label : 'No check recorded';
 }
 
 function synchronizationLabel(route) {
     if (!status.capture) return 'Capture paused';
     if (route.deliveryRetrying) return 'Delivery retrying';
-    if (route.lastDeliveryRejected) return route.lastDeliveryRejected + ' unacknowledged in last batch';
+    if (route.lastDeliveryRejected) {
+        const count = route.lastDeliveryRejected;
+        return count + (count === 1 ? ' update was' : ' updates were') + ' not acknowledged in the last batch';
+    }
     if (!route.activeSelections) return 'No variables selected';
     if (route.lastSynchronized) {
         const count = route.lastSynchronized.count;
@@ -172,6 +204,7 @@ function renderRouteDetails(route) {
     }
     const health = routeHealth(route);
     panel.append(element('h2', route.folder), element('span', health.label, 'badge ' + health.tone));
+    if (health.detail) panel.append(element('p', health.detail, 'hint'));
     panel.append(element('p', [route.type, route.endpoint].filter(Boolean).join(' · ') || 'HTTPS endpoint not yet observed.', 'route-type'));
     if (route.endpoint) panel.append(element('p', 'TLS certificate and hostname verification enabled', 'hint'));
     const metrics = element('dl', null, 'metrics');

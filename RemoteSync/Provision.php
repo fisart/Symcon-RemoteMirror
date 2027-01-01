@@ -127,6 +127,9 @@ trait RemoteSyncProvision
                 $setup = $this->receiverFor($target['Name'], $target);
                 $retry = $retry || $setup['recheckAt'] > 0;
             } catch (Throwable $e) {
+                $this->SetBuffer('RS_SetupIssue_' . hash('sha256', $target['Name']), json_encode([
+                    'route'=>$this->inspectionRoute($target), 'reason'=>$this->receiverFailureCode($e)
+                ], JSON_THROW_ON_ERROR));
                 $this->Log('Destination ' . $target['Name'] . ': ' . $e->getMessage(), KL_ERROR);
                 $retry = true;
             }
