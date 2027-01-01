@@ -298,7 +298,7 @@ trait RemoteSyncDelivery
             }
             $normal = array_filter($normal, static fn($item) => !isset($accepted[$item['EventID']]));
             $journal->settle($history, array_keys($accepted));
-            if ($accepted) $this->rememberAcknowledgement($FolderName, $target, $setup['id']);
+            $this->recordDeliveryEvidence($FolderName, $target, $setup['id'], $batch, $accepted);
             foreach ($ack['Errors'] as $error) {
                 if (isset($error['MissingRootID'])) {
                     $this->SetBuffer('Companion_' . hash('sha256', $FolderName), '');

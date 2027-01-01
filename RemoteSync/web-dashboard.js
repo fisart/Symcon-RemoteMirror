@@ -60,19 +60,53 @@ function metricRows(target, rows) {
     }));
 }
 
+const receiverCheckLabels = {
+    reachable:'Reachable',
+    timeout:'Receiver check timed out',
+    tls_error:'TLS certificate check failed',
+    authentication_error:'Receiver authentication failed',
+    unsupported:'Receiver check unsupported',
+    unavailable:'Receiver unavailable'
+};
+
 function routeHealth(route) {
     const check = route.lastReceiverCheck;
     if (!status.capture) return {label:'Sender paused', tone:''};
+    if (route.deliveryRetrying) return {label:'Delivery retrying', tone:'bad'};
+    const freshness = 2 * (status.idleCheckInterval || 60);
+    const now = Date.now() / 1000;
+    if (route.lastDelivery && (!check || route.lastDelivery > check.at) && now - route.lastDelivery <= freshness) {
+        return {label:'Reachable · delivery acknowledged', tone:'good'};
+    }
     if (!status.idleCheckInterval) return {label:'Idle checks disabled', tone:''};
-    if (!check) return {label:'Waiting for first receiver check', tone:''};
-    if (Date.now() / 1000 - check.at > status.idleCheckInterval * 2) return {label:'Check is stale', tone:'warn'};
-    if (check.status === 'reachable') return {label:'Reachable', tone:'good'};
-    return {label:check.status.replaceAll('_',' '), tone:'bad'};
+    if (!route.receiver) return {label:'Receiver not verified', tone:'warn'};
+    if (!check) return {label:'Checking connection', tone:''};
+    if (check.status !== 'reachable') return {label:receiverCheckLabels[check.status] ?? 'Receiver check failed', tone:'bad'};
+    return now - check.at <= freshness ? {label:'Reachable · receiver check', tone:'good'} : {label:'Health evidence is stale', tone:'warn'};
 }
 
 function checkLabel(route) {
     const check = route.lastReceiverCheck;
-    return check ? formatTime(check.at) + ' · ' + check.status.replaceAll('_',' ') : 'No check recorded';
+    return check ? formatTime(check.at) + ' · ' + (receiverCheckLabels[check.status] ?? 'Receiver check failed') : 'No check recorded';
+}
+
+function synchronizationLabel(route) {
+    if (!status.capture) return 'Capture paused';
+    if (route.deliveryRetrying) return 'Delivery retrying';
+    if (route.lastDeliveryRejected) return route.lastDeliveryRejected + ' unacknowledged in last batch';
+    if (!route.activeSelections) return 'No variables selected';
+    if (route.lastSynchronized) {
+        const count = route.lastSynchronized.count;
+        return count + (count === 1 ? ' variable' : ' variables') + ' acknowledged in last batch';
+    }
+    return route.lastDelivery ? 'Delivery acknowledged' : 'No variable delivery recorded';
+}
+
+function synchronizedVariablesLabel(receipt) {
+    if (!receipt) return 'No variable details recorded';
+    const names = receipt.sample.map(variable => (variable.name ? variable.name + ' ' : '') + '#' + variable.id);
+    if (receipt.count > names.length) names.push('and ' + (receipt.count - names.length) + ' more');
+    return formatTime(receipt.at) + ' · ' + names.join(', ');
 }
 
 function chooseRoute(folder) {
@@ -145,6 +179,8 @@ function renderRouteDetails(route) {
         ['Receiver', route.receiver ? '#' + route.receiver : 'Unknown'],
         ['Root pairs', route.roots ?? 'Unknown'],
         ['Active selections', route.activeSelections ?? 'Unknown'],
+        ['Synchronization', synchronizationLabel(route)],
+        ['Last synchronized variables', synchronizedVariablesLabel(route.lastSynchronized)],
         ['Last acknowledged delivery', formatTime(route.lastDelivery)],
         ['Last receiver check', checkLabel(route)]
     ]);

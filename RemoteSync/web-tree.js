@@ -50,6 +50,7 @@ function renderConnections() {
         row.insertCell().append(routeChoice(route));
         cell(row, route.type ? route.type + ' · ' + route.endpoint : 'Endpoint not observed');
         cell(row, route.roots ?? '—');
+        cell(row, synchronizationLabel(route));
         cell(row, formatTime(route.lastDelivery));
         cell(row, checkLabel(route));
     }

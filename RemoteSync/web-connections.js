@@ -66,6 +66,8 @@ function renderSetup() {
             ['Password Manager connection', systemConnectionLabels.get(target.RemoteKey) ?? target.RemoteKey],
             ['Receiver folder', '#' + target.RemoteScriptRootID],
             ['Remote Secrets', target.RemoteSecretsID ? '#' + target.RemoteSecretsID : 'Forward-only setup'],
+            ['Synchronization', route ? synchronizationLabel(route) : 'Draft target'],
+            ['Last synchronized variables', synchronizedVariablesLabel(route?.lastSynchronized)],
             ['Last acknowledged delivery', formatTime(route?.lastDelivery)],
             ['Last receiver check', route ? checkLabel(route) : 'No check recorded']
         ]);

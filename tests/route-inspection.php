@@ -73,6 +73,18 @@ forceDue($sender);
 flushLane($sender);
 $ack = json_decode($sender->buffers[$ackKey], true);
 check($ack['at'] > 0 && !isset(json_decode($sender->buffers[$healthKey], true)['check']), 'Acknowledgement updates only the delivery time.');
+$receipt = invoke($sender, 'connectionSummary')[0]['lastSynchronized'];
+check($receipt['count'] === 1 && $receipt['sample'][0]['id'] === 20001 && $receipt['at'] === $ack['at'],
+    'Acknowledged value delivery records the actual source variable without copying its value.');
+invoke($sender, 'recordDeliveryEvidence', 'Berlin', $target, $peer['receiver'],
+    [['EventID'=>'rejected','LocalID'=>20003,'Name'=>'Not mirrored']], []);
+$rejected = invoke($sender, 'connectionSummary')[0];
+check($rejected['lastDeliveryRejected'] === 1 && $rejected['lastSynchronized'] === $receipt,
+    'An unacknowledged batch reports the failure without claiming a new synchronized variable.');
+$laneKey = invoke($sender, 'laneKey', 'Berlin', 1);
+invoke($sender, 'updateRetry', $laneKey, true);
+check(invoke($sender, 'connectionSummary')[0]['deliveryRetrying'], 'Connection status exposes an active delivery retry.');
+invoke($sender, 'updateRetry', $laneKey, false);
 $before = count($GLOBALS['requests']);
 $sender->CheckIdleReceivers();
 check(count($GLOBALS['requests']) === $before, 'A recent acknowledgement defers probe.');
@@ -86,4 +98,17 @@ check($summary[0]['lastReceiverCheck']['status'] === 'reachable' && $summary[0][
 $sender->properties['SyncEnabled'] = false;
 $sender->CheckIdleReceivers();
 check(count($GLOBALS['requests']) === $before + 1, 'Paused sender makes no health request.');
+$sender->properties['SyncEnabled'] = true;
+$sender->properties['Roots'] = '[]';
+$sender->attributes['SyncListCache'] = '[]';
+$sender->attributes['_DeliveryLanes'] = '{}';
+unset($sender->buffers[$ackKey], $sender->buffers[$healthKey]);
+$sender->ProvisionTargets();
+$peer = invoke($sender, 'inspectionPeer', $target);
+$sender->buffers[$healthKey] = json_encode(['identity'=>invoke($sender, 'inspectionKey', $peer),'idleSince'=>time()-125]);
+$before = count($GLOBALS['requests']);
+$sender->CheckIdleReceivers();
+$unmapped = invoke($sender, 'connectionSummary')[0];
+check($unmapped['roots'] === 0 && $unmapped['lastReceiverCheck']['status'] === 'reachable' && $unmapped['lastSynchronized'] === null &&
+    count($GLOBALS['requests']) === $before + 1, 'An unmapped verified receiver gets an idle check without implying synchronization.');
 echo 'PASS route inspection: ' . $GLOBALS['testCount'] . " assertions\n";

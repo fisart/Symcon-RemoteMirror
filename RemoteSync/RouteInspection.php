@@ -177,6 +177,13 @@ trait RemoteSyncRouteInspection
         $routes = [];
         $roots = [];
         $active = [];
+        $retrying = [];
+        $retry = $this->retryState();
+        if ($retry) {
+            foreach ($this->lanes() as $key => $lane) {
+                if (isset($retry[$key])) $retrying[$lane['folder']] = true;
+            }
+        }
         foreach (json_decode($this->ReadPropertyString('Roots'), true, 32, JSON_THROW_ON_ERROR) as $root) {
             $folder = $root['TargetFolder'];
             $roots[$folder] = ($roots[$folder] ?? 0) + 1;
@@ -199,29 +206,52 @@ trait RemoteSyncRouteInspection
                 'endpoint' => $peer['endpoint'] ?? null,
                 'roots' => $roots[$target['Name']] ?? 0,
                 'activeSelections' => $active[$target['Name']] ?? 0,
+                'deliveryRetrying' => isset($retrying[$target['Name']]),
                 'type' => $host ? (str_ends_with(strtolower($host), '.ipmagic.de') ? 'IPMagic' : 'Own domain') : null,
-                'lastDelivery' => $identity && ($delivery['identity'] ?? null) === $identity ? $delivery['at'] : null,
+                'lastDelivery' => $identity && ($delivery['identity'] ?? null) === $identity ? ($delivery['at'] ?? null) : null,
+                'lastSynchronized' => $identity && ($delivery['identity'] ?? null) === $identity ? ($delivery['synchronized'] ?? null) : null,
+                'lastDeliveryRejected' => $identity && ($delivery['identity'] ?? null) === $identity ? ($delivery['unacknowledged'] ?? 0) : 0,
                 'lastReceiverCheck' => $identity && ($check['identity'] ?? null) === $identity ? ($check['check'] ?? null) : null
             ];
         }
         return $routes;
     }
 
-    private function rememberAcknowledgement(string $folder, array $target, int $receiver): void
+    private function recordDeliveryEvidence(string $folder, array $target, int $receiver, array $batch, array $accepted): void
     {
         $peer = $this->inspectionPeer($target);
         if (!$peer || $peer['receiver'] !== $receiver) return;
-        $this->SetBuffer('RS_Ack_' . hash('sha256', $folder),
-            json_encode(['identity' => $this->inspectionKey($peer), 'at' => time()], JSON_THROW_ON_ERROR));
+        $key = 'RS_Ack_' . hash('sha256', $folder);
+        $lock = $key . '_' . $this->InstanceID;
+        if (!IPS_SemaphoreEnter($lock, 1000)) return;
+        try {
+            $identity = $this->inspectionKey($peer);
+            $record = json_decode($this->GetBuffer($key), true);
+            if (($record['identity'] ?? null) !== $identity) $record = ['identity'=>$identity];
+            $now = time();
+            if ($accepted) $record['at'] = $now;
+            $record['unacknowledged'] = count($batch) - count($accepted);
+            $variables = [];
+            foreach ($batch as $item) {
+                if (isset($accepted[$item['EventID']]) && empty($item['Delete'])) {
+                    $id = (int) $item['LocalID'];
+                    $variables[$id] = ['id'=>$id, 'name'=>substr((string) ($item['Name'] ?? ''), 0, 96)];
+                }
+            }
+            if ($variables) {
+                $record['synchronized'] = ['at'=>$now, 'count'=>count($variables), 'sample'=>array_slice(array_values($variables), 0, 5)];
+            }
+            $this->SetBuffer($key, json_encode($record, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+        } finally {
+            IPS_SemaphoreLeave($lock);
+        }
     }
 
     private function isRouteIdle(string $folder): bool
     {
-        $known = false;
         $retry = $this->retryState();
         foreach ($this->lanes() as $key => $lane) {
             if ($lane['folder'] !== $folder) continue;
-            $known = true;
             if (isset($retry[$key])) return false;
             $worker = 'RS_Lock_' . $this->InstanceID . '_' . $key;
             if (!IPS_SemaphoreEnter($worker, 0)) return false;
@@ -238,7 +268,7 @@ trait RemoteSyncRouteInspection
                 IPS_SemaphoreLeave($worker);
             }
         }
-        return $known;
+        return true;
     }
 
     private function restartIdleIntervals(): void

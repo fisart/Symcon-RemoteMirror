@@ -21,12 +21,12 @@
   <div class="connection-grid">
     <article class="panel"><div class="panel-head"><h2>Connection health</h2><div class="toggle" aria-label="Connection view"><button id="view-map" aria-pressed="true">Map</button><button id="view-matrix" aria-pressed="false">Matrix</button></div></div>
       <div id="route-map" class="route-map"></div><div id="route-matrix" class="scroll" hidden></div>
-      <p class="hint legend"><span>● Reachable</span><span>● Needs attention</span><span>○ Unknown or paused</span><span>Checks run on the sender</span></p>
+      <p class="hint legend"><span>● Reachable</span><span>● Needs attention</span><span>○ Checking or paused</span><span>Checks run on the sender</span></p>
     </article>
     <aside id="route-detail" class="panel route-detail" aria-label="Selected route"></aside>
   </div>
   <article class="panel inventory"><div class="panel-head"><h2>Route inventory</h2><label class="inline-field">Show <select id="route-filter"><option value="all">All routes</option><option value="mapped">Mapped</option><option value="unmapped">Unmapped</option></select></label></div>
-    <div class="scroll"><table><thead><tr><th>Route</th><th>HTTPS connection</th><th>Root pairs</th><th>Last acknowledged delivery</th><th>Last receiver check</th></tr></thead><tbody id="routes"></tbody></table></div>
+    <div class="scroll"><table><thead><tr><th>Route</th><th>HTTPS connection</th><th>Root pairs</th><th>Synchronization</th><th>Last acknowledged delivery</th><th>Last receiver check</th></tr></thead><tbody id="routes"></tbody></table></div>
   </article>
   <section class="panel manage" id="manage-connections" aria-labelledby="setup-title" hidden>
   <div class="setup-grid"><aside class="setup-sidebar"><div class="panel-head"><h2 id="setup-title">Targets</h2><div class="actions"><button id="add-route" class="primary">Add route</button><button id="new-target">Add target</button></div></div>
