@@ -2,6 +2,12 @@
 declare(strict_types=1);
 require __DIR__.'/bootstrap.php';
 
+function SEC_GetReplacementInfo(int $id): string
+{
+    $GLOBALS['readinessProbes'] = ($GLOBALS['readinessProbes'] ?? 0) + 1;
+    return json_encode(['code' => $GLOBALS['secretsReadiness']], JSON_THROW_ON_ERROR);
+}
+
 (static function () {
 
 $m=fresh(true);connectPeer();$GLOBALS['secretFail']=true;
@@ -151,5 +157,50 @@ check(!glob(IPS_GetKernelDir().'remotesync/*/*/*/streams/*/[0-9]*.json'),'Acknow
 $m=fresh(true);connectPeer();$GLOBALS['dispatchFail']=true;event($m,2);
 check((bool)json_decode($m->attributes['_DeliveryRetry'],true),'Rejected worker dispatch backs off.');
 check(!array_filter($GLOBALS['locks']),'No leaked semaphore.');
+
+$GLOBALS['kernelStart'] = time();
+$GLOBALS['secretsReadiness'] = 'BACKEND_NOT_READY';
+$GLOBALS['moduleIDs'][42] = RemoteSyncSecrets::OLD;
+$sender = fresh(true);
+connectPeer();
+event($sender, 51);
+$jobs = count($GLOBALS['jobs']);
+$sender->ProvisionTargets();
+$sender->DispatchPendingBatches();
+check($sender->timers['ProvisionTargets'] === 1000 && $sender->timers['BatchDispatch'] === 1000,
+    'Both paths retry after one second when Secrets is starting.');
+check($GLOBALS['readinessProbes'] === 1 && $GLOBALS['reads'] === 0 && $GLOBALS['requests'] === [],
+    'The timers share readiness and make no secret reads or remote calls while waiting.');
+check(count($GLOBALS['jobs']) === $jobs && count(rows($sender)) === 1 && $sender->attributes['_DeliveryRetry'] === '{}',
+    'Startup waiting leaves history queued and creates neither a worker nor a delivery failure.');
+check(count(array_filter($GLOBALS['logs'], static fn(string $line): bool => str_contains($line, 'Waiting for the Secrets backend'))) === 1
+    && !array_filter($GLOBALS['logs'], static fn(string $line): bool => str_contains($line, 'Cannot read target connection')),
+    'Startup emits one waiting message without a connection error.');
+
+$GLOBALS['secretsReadiness'] = 'BOUND';
+$gate = json_decode($sender->buffers['RS_SecretsStartup'], true);
+$gate['next'] = 0;
+$sender->buffers['RS_SecretsStartup'] = json_encode($gate);
+$sender->ProvisionTargets();
+$sender->DispatchPendingBatches();
+check($sender->timers['ProvisionTargets'] === 0 && count($GLOBALS['jobs']) === $jobs + 1 && $GLOBALS['readinessProbes'] === 2,
+    'Ready Secrets resumes both timers without repeating the readiness check.');
+flushLane($sender);
+check(!rows($sender) && GetValue(mirrorID()) === 51, 'Normal delivery acknowledges the retained history once.');
+
+$GLOBALS['secretFail'] = true;
+$sender->ProvisionTargets();
+check($sender->timers['ProvisionTargets'] === 60000
+    && in_array('Cannot read target connection. Check Secrets read approval and the HTTPS address.', $GLOBALS['logs'], true),
+    'A genuine connection failure after readiness is reported with the normal retry interval.');
+
+$sender->properties['SyncEnabled'] = false;
+$GLOBALS['kernelStart'] += 1;
+$GLOBALS['secretsReadiness'] = 'BACKEND_NOT_READY';
+$sender->ProvisionTargets();
+$sender->DispatchPendingBatches();
+check($sender->timers['ProvisionTargets'] === 0 && $GLOBALS['readinessProbes'] === 2,
+    'A paused sender does not check Secrets or schedule provisioning after restart.');
+
 echo 'PASS delivery: '.$GLOBALS['testCount']." assertions\n";
 })();

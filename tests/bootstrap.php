@@ -20,6 +20,7 @@ class IPSModule {
 }
 function obj(int $id,int $type,int $parent=0,string $name='',string $ident='',string $info=''):void{$GLOBALS['objects'][$id]=['ObjectID'=>$id,'HasChildren'=>false,'ObjectType'=>$type,'ParentID'=>$parent,'ObjectName'=>$name?:'Object '.$id,'ObjectIdent'=>$ident,'ObjectInfo'=>$info,'VariableType'=>1,'VariableCustomProfile'=>'','VariableProfile'=>''];if(isset($GLOBALS['objects'][$parent]))$GLOBALS['objects'][$parent]['HasChildren']=true;}
 function IPS_GetKernelDir(){return $GLOBALS['kernel'].'/';}function IPS_GetKernelRunlevel(){return KR_READY;}
+function IPS_GetKernelStartTime(): int { return $GLOBALS['kernelStart'] ?? 0; }
 function IPS_SemaphoreEnter($k,$ms){if($GLOBALS['locks'][$k]??false)return false;return $GLOBALS['locks'][$k]=true;}function IPS_SemaphoreLeave($k){$GLOBALS['locks'][$k]=false;}
 function IPS_RunScriptText($code){if($GLOBALS['dispatchFail']??false)return false;$GLOBALS['jobs'][]=$code;return true;}
 function IPS_LogMessage($sender,$message){$GLOBALS['logs'][]=$message;}function IPS_ObjectExists($id){return isset($GLOBALS['objects'][$id]);}function IPS_InstanceExists($id){return isset($GLOBALS['modules'][$id])||($GLOBALS['objects'][$id]['ObjectType']??-1)===1;}
