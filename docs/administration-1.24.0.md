@@ -32,7 +32,9 @@ Open **Variables** and select the saved source folder to use the same per-variab
 
 ## Understand health and save blockers
 
-**Last acknowledged delivery** records a successful delivery. **Last receiver check** records a separate sender-side probe. **Waiting for first receiver check** can appear after a successful delivery while the route is waiting to become idle. The sender probes only when enabled and the route has been idle for the configured interval. The default is 60 seconds. Set 0 to disable checks or choose 30–3600 seconds.
+**Last acknowledged delivery** records accepted delivery. **Last receiver check** records a separate sender-side probe. The sender probes when enabled and the route has been idle for the configured interval. The default is 60 seconds. Set 0 to disable probes or choose 30–3600 seconds.
+
+From 1.25.0, a recent acknowledgement is evidence of reachability. A newer receiver failure or an active delivery retry takes priority. The sender also probes verified receivers that have no delivery lane. **Synchronization** reports an acknowledged variable count, unacknowledged items or a retry, independently of reachability. **Last synchronized variables** shows the time and a sample of source names and IDs from the last batch that carried accepted values. A successful receiver probe by itself provides no evidence of variable delivery.
 
 The visible **Connections** page refreshes recorded status every 10 seconds. Opening, refreshing or leaving the dashboard open reads stored status from the sender. The dashboard never starts a receiver probe. Browsing a remote object tree is a separate, deliberate metadata request.
 

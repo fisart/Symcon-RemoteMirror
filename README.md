@@ -1,10 +1,12 @@
-# RemoteSync 1.24.0
+# RemoteSync 1.25.0
 
 RemoteSync mirrors IP-Symcon variables between installations. The same library contains the existing sender and the new RemoteSync Receiver companion. Upgrade the existing library on each participating installation. RemoteSync then creates and configures its receiver from the saved target, root and Secrets references.
 
 For a GitHub-based upgrade, select `main` for the existing RemoteSync library in Symcon Module Control. Keep the existing sender instance and its saved configuration. Apply the same library version to destinations during the same maintenance window.
 
 Use the [current administration and verification guide](docs/administration-1.24.0.md) for passkey access, route setup, variable options, receiver health and one-apply verification.
+
+Version 1.25.0 uses delivery acknowledgements and receiver probes as separate evidence. Connections shows when the last batch was acknowledged, which source variables it carried, and whether delivery is retrying or had unacknowledged items. The sender also checks verified receivers with no delivery lane.
 
 Version 1.24.0 starts initial synchronization after **Apply route** when the sender is already enabled. A sender that was paused stays paused. **Connections** refreshes recorded health while open and shows **Waiting for first receiver check** until the first result. Saved-route folder pairs use the same explorer controls as the Add route wizard.
 
