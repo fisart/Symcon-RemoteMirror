@@ -165,6 +165,11 @@ trait RemoteSyncDelivery
         if (!IPS_SemaphoreEnter($lock, 10000)) return;
         $jobs = [];
         try {
+            $startupRetry = $this->secretsStartupRetryInterval();
+            if ($startupRetry > 0) {
+                $this->SetTimerInterval('BatchDispatch', $startupRetry);
+                return;
+            }
             $now = microtime(true);
             $wake = null;
             $retries = $this->retryState();

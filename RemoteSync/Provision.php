@@ -120,6 +120,11 @@ trait RemoteSyncProvision
     {
         $this->SetTimerInterval('ProvisionTargets', 0);
         if (IPS_GetKernelRunlevel() !== KR_READY || !$this->ReadPropertyBoolean('SyncEnabled')) return;
+        $startupRetry = $this->secretsStartupRetryInterval();
+        if ($startupRetry > 0) {
+            $this->SetTimerInterval('ProvisionTargets', $startupRetry);
+            return;
+        }
         $retry = false;
         foreach (json_decode($this->ReadPropertyString('Targets'), true) ?: [] as $target) {
             try {
@@ -135,5 +140,39 @@ trait RemoteSyncProvision
             }
         }
         if ($retry) $this->SetTimerInterval('ProvisionTargets', 60000);
+    }
+
+    private function secretsStartupRetryInterval(): int
+    {
+        $vault = $this->ReadPropertyInteger('LocalPasswordModuleID');
+        if ($vault <= 0 || !function_exists('SEC_GetReplacementInfo')) return 0;
+
+        // Share one readiness probe between the provisioning and delivery timers.
+        $boot = IPS_GetKernelStartTime();
+        $state = json_decode($this->GetBuffer('RS_SecretsStartup'), true);
+        if (($state['boot'] ?? 0) !== $boot || ($state['vault'] ?? 0) !== $vault) $state = [];
+        $retry = $state['retry'] ?? 0;
+        $now = microtime(true);
+        if (isset($state['retry']) && ($retry === 0 || $now < $state['next'])) return $retry;
+
+        $earlyStartup = $now - $boot < 60;
+        $info = [];
+        if ($earlyStartup || $retry > 0) {
+            try {
+                if (IPS_InstanceExists($vault) && strtoupper(IPS_GetInstance($vault)['ModuleInfo']['ModuleID'] ?? '') === RemoteSyncSecrets::OLD) {
+                    $info = json_decode(SEC_GetReplacementInfo($vault), true, 32, JSON_THROW_ON_ERROR);
+                }
+            } catch (Throwable $error) {
+                // Let the normal connection path report errors without a startup readiness code.
+            }
+        }
+
+        $waiting = in_array($info['code'] ?? '', ['BACKEND_NOT_READY', 'NO_READY_BACKEND'], true);
+        if ($waiting && $retry === 0) $this->LogMessage('Waiting for the Secrets backend to become ready.', KL_MESSAGE);
+        $retry = $waiting ? ($earlyStartup ? 1000 : 5000) : 0;
+        $this->SetBuffer('RS_SecretsStartup', json_encode([
+            'boot' => $boot, 'vault' => $vault, 'retry' => $retry, 'next' => $now + $retry / 1000
+        ], JSON_THROW_ON_ERROR));
+        return $retry;
     }
 }
